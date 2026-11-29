@@ -6,7 +6,22 @@ const v = c.run('sfxVolumeAt(50, 50)');                       // tepat di tengah
 assert(v && Math.abs(v.pan) < 1e-9 && v.gain > 0.7, 'centre should be loud & centred');
 assert.strictEqual(c.run('sfxVolumeAt(500, 50)'), null, 'far off-screen must be silent');
 assert(c.run('sfxVolumeAt(60, 50)').pan > 0, 'right of centre pans right');
-c.run('CAM.z = 0.3'); assert(Math.abs(c.run('sfxVolumeAt(50,50)').gain - 0.08) < 1e-9, 'zoomed-out floor gain'); c.run('CAM.z = 2');
+// zoom jauh: tetap terdengar (dunia terlihat semua), tapi lebih pelan daripada zoom dekat
+c.run('CAM.z = 0.3'); const zg = c.run('sfxVolumeAt(50,50).gain'); c.run('CAM.z = 2');
+assert(zg >= 0.25 && zg < c.run('sfxVolumeAt(50,50).gain'), 'zoomed out: still audible, quieter than zoomed in: ' + zg);
+// jarak dari tengah layar: tengah paling keras, tepi lebih pelan, sedikit di luar layar sayup, jauh hilang
+// layar 1000x600 @ z=2: tepi kanan ≈ x=50+15.6 petak
+const at = x => { const v = c.run(`sfxVolumeAt(${x}, 50)`); return v ? v.gain : 0; };
+assert(at(50) > at(60) && at(60) > at(65), 'louder at the centre than near the edge');
+assert(at(68) > 0 && at(68) < at(65), 'just off-screen: faint, not silent');
+assert.strictEqual(at(90), 0, 'far off-screen: silent');
+// suara peristiwa terdengar lebih jauh (sayup), tapi tetap lebih pelan daripada di layar
+const far = x => { const v = c.run(`sfxVolumeAt(${x}, 50, true)`); return v ? v.gain : 0; };
+assert(far(90) > 0 && far(90) < at(50) * 0.5, 'event sounds carry further, faintly');
+assert.strictEqual(far(200), 0, 'even events fade out when very far');
+// zoom keluar sampai seluruh dunia terlihat: suara di pojok dunia tetap terdengar
+c.run('CAM.z = 0.3; CAM.x = 800; CAM.y = 800;');
+assert(at(5) > 0 && at(95) > 0, 'whole world on screen: everything audible'); c.run('CAM.z = 2');
 // pembatas frekuensi
 assert.strictEqual(c.run('sfxAllow("hit", 10)'), true);
 assert.strictEqual(c.run('sfxAllow("hit", 10.03)'), false, 'hit cooldown');

@@ -12,10 +12,21 @@ const SFX_CD = { hit: 0.06, bow: 0.08, tower: 0.15, chop: 0.12, mine: 0.12, hamm
 const SFX_GLOBAL_CD = 1.0;
 const _lastSfx = {};
 // volume & panning untuk kejadian di petak (x,y); null = di luar layar
-function sfxVolumeAt(x, y) {
-  const sx = (x * TS - CAM.x) * CAM.z + SW / 2, sy = (y * TS - CAM.y) * CAM.z + SH / 2, M = 40;
-  if (sx < -M || sy < -M || sx > SW + M || sy > SH + M) return null;
-  return { gain: clamp((CAM.z - 0.3) / 2.1, 0.08, 1), pan: clamp((sx - SW / 2) / (SW / 2), -1, 1) * 0.7 };
+// Suara berposisi seperti mikrofon di kamera:
+// - tengah layar paling keras, makin ke tepi makin pelan (pojok ±60%);
+// - di luar layar memudar halus sampai hilang (±0,35 lebar setengah layar; peristiwa penting terdengar sayup lebih jauh);
+// - zoom dekat lebih keras; zoom terjauh tetap ±30% sehingga dunia yang terlihat semua tetap terdengar.
+const SFX_FAR = new Set(['war', 'peace', 'ally', 'age', 'boom', 'leader', 'gong', 'nomad']);
+function sfxVolumeAt(x, y, far = false) {
+  const sx = (x * TS - CAM.x) * CAM.z + SW / 2, sy = (y * TS - CAM.y) * CAM.z + SH / 2;
+  const dx = (sx - SW / 2) / (SW / 2), dy = (sy - SH / 2) / (SH / 2);
+  const edgeG = 1 - 0.4 * Math.min(Math.hypot(dx, dy), Math.SQRT2) / Math.SQRT2;
+  const outside = Math.max(Math.abs(dx), Math.abs(dy)) - 1;
+  let g = edgeG;
+  if (outside > 0) g = far ? Math.min(0.3, edgeG * (1 - outside / 2.2)) : edgeG * (1 - outside / 0.35);
+  const gain = (0.3 + 0.7 * clamp((CAM.z - 0.3) / 2.1, 0, 1)) * g;
+  if (!(gain > 0.01)) return null;
+  return { gain, pan: clamp(dx, -1, 1) * 0.7 };
 }
 function sfxAllow(name, now) {
   const cd = SFX_CD[name] != null ? SFX_CD[name] : SFX_GLOBAL_CD, last = _lastSfx[name];
@@ -29,7 +40,7 @@ function sfx(name, x, y) {
   const syn = SYNTH[name];
   if (!syn) return;
   let gain = 1, pan = 0;
-  if (x != null) { const v = sfxVolumeAt(x, y); if (!v) return; gain = v.gain; pan = v.pan; }
+  if (x != null) { const v = sfxVolumeAt(x, y, SFX_FAR.has(name)); if (!v) return; gain = v.gain; pan = v.pan; }
   if (!sfxAllow(name, AC.currentTime)) return;
   const p = AC.createStereoPanner();
   p.pan.value = pan;

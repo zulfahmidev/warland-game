@@ -171,7 +171,7 @@ function destroyBuilding(b, byF) {
   S.territoryDirty = true;
   if (!b.done) return;
   const by = byF != null && byF >= 0 ? S.factions[byF] : null;
-  if (b.type === 'balai' || b.type === 'benteng' || b.type === 'monumen') playSfx('boom');
+  if (b.type === 'balai' || b.type === 'benteng' || b.type === 'monumen') playSfx('boom', b.x + b.w / 2, b.y + b.h / 2);
   if (b.type === 'balai' || b.type === 'benteng' || b.type === 'monumen') chron(`🔥 ${D.name} milik ${f.name} dihancurkan${by ? ' oleh ' + by.name : ''}!`, b.x + 1, b.y + 1, f.id);
   else if (by && (b.type === 'barak' || b.type === 'menara') && chance(0.5)) chron(`💥 ${by.name} menghancurkan ${D.name} milik ${f.name}.`, b.x, b.y, f.id);
 }
@@ -246,7 +246,7 @@ function killUnit(u, killer) {
     if (!UT[u.type].naval) S.marks.push({ x: u.x, y: u.y, t: S.t, kind: 'makam' });
     if (u.type === 'kepala') {
       f.leader = null; f.leaderT = S.t + 45;
-      playSfx('leader');
+      playSfx('leader', u.x, u.y);
       chron(`👑 Kepala Suku ${u.name} dari ${f.name} gugur${killer && killer.f >= 0 ? ' di tangan pasukan ' + S.factions[killer.f].name : ''}!`, u.x, u.y, f.id);
     }
   }
@@ -1153,7 +1153,7 @@ function factionSecond(f) {
   }
   if (f.research) {
     f.research.t -= 1;
-    if (f.research.t <= 0) { f.age++; f.research = null; playSfx('age'); chron(`📜 ${f.name} memasuki ${AGES[f.age].name}! Pekerja & pasukan menjadi lebih kuat.`, f.home.x, f.home.y, f.id); }
+    if (f.research.t <= 0) { f.age++; f.research = null; playSfx('age', f.home.x, f.home.y); chron(`📜 ${f.name} memasuki ${AGES[f.age].name}! Pekerja & pasukan menjadi lebih kuat.`, f.home.x, f.home.y, f.id); }
   }
   // kepala suku baru
   if (!f.leader && S.t > f.leaderT) {
@@ -1190,7 +1190,7 @@ function eliminateFaction(f, absorber = null, msg = null) {
   for (const g of S.factions) { g.war[f.id] = false; g.allies[f.id] = false; if (g.campaign && g.campaign.g === f.id) g.campaign.state = 'retreat'; }
   f.war = {}; f.campaign = null;
   S.deadFactions++;
-  playSfx('gong');
+  playSfx('gong', f.home.x, f.home.y);
   chron(msg || (conq ? `💀 ${f.name} telah ditaklukkan oleh ${conq.name}! Para penyintas bergabung dengan pemenang.` : `💀 ${f.name} telah musnah dari dunia.`), f.home.x, f.home.y, f.id);
 }
 
@@ -1205,7 +1205,7 @@ function trySpawnNomads() {
   if (S.factions.some(f => f.name === def.name)) def.name += ' Baru';
   const f = createFaction(def, spot[0], spot[1], 6, true);
   f.res = { food: 300, wood: 260, stone: 80, gold: 60 };
-  playSfx('nomad');
+  playSfx('nomad', spot[0], spot[1]);
   chron(`🏕️ ${f.name} — suku pengembara baru — tiba dan mendirikan desa!`, spot[0], spot[1], f.id);
 }
 function findStartSpot(minDistTerr, minDistHome, rng = Math.random) {

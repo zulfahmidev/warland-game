@@ -742,7 +742,7 @@ function declareWar(f, g, reason) {
   f.warLoss[g.id] = 0; g.warLoss[f.id] = 0;
   f.relations[g.id] -= 30; g.relations[f.id] -= 40;
   f.allies[g.id] = g.allies[f.id] = false;
-  playSfx('war');
+  playSfx('war', f.home.x, f.home.y);
   chron(`⚔️ ${f.name} menyatakan PERANG terhadap ${g.name}${reason ? ' (' + reason + ')' : ''}!`, (f.home.x + g.home.x) / 2, (f.home.y + g.home.y) / 2, f.id);
   for (const a of S.factions) {
     if (!a.alive || a === f || a === g) continue;
@@ -754,7 +754,7 @@ function makePeace(f, g) {
   f.peaceUntil[g.id] = g.peaceUntil[f.id] = S.t + DAY * 2.5;
   f.relations[g.id] = Math.max(f.relations[g.id], -5); g.relations[f.id] = Math.max(g.relations[f.id], -5);
   for (const x of [f, g]) if (x.campaign && (x.campaign.g === f.id || x.campaign.g === g.id)) x.campaign.state = 'retreat';
-  playSfx('peace');
+  playSfx('peace', f.home.x, f.home.y);
   chron(`🕊️ ${f.name} dan ${g.name} sepakat berdamai.`, (f.home.x + g.home.x) / 2, (f.home.y + g.home.y) / 2, f.id);
 }
 function diplomacy(f) {
@@ -791,7 +791,7 @@ function diplomacy(f) {
     }
     if (!f.war[g.id] && !f.allies[g.id] && rel > 45 && (g.relations[f.id] || 0) > 45) {
       const common = S.factions.some(e => e.alive && f.war[e.id] && g.war[e.id]);
-      if (common || chance(0.01)) { f.allies[g.id] = g.allies[f.id] = true; playSfx('ally'); chron(`🤝 ${f.name} dan ${g.name} membentuk persekutuan!`, (f.home.x + g.home.x) / 2, (f.home.y + g.home.y) / 2, f.id); }
+      if (common || chance(0.01)) { f.allies[g.id] = g.allies[f.id] = true; playSfx('ally', f.home.x, f.home.y); chron(`🤝 ${f.name} dan ${g.name} membentuk persekutuan!`, (f.home.x + g.home.x) / 2, (f.home.y + g.home.y) / 2, f.id); }
     }
     if (f.allies[g.id] && rel < 5) { f.allies[g.id] = g.allies[f.id] = false; chron(`💔 Persekutuan ${f.name} dan ${g.name} bubar.`, f.home.x, f.home.y, f.id); }
   }
@@ -843,7 +843,7 @@ function coalitionStep(f) {
   for (const g of S.factions) {
     if (!g.alive || g === f || g === d || f.allies[g.id] || f.war[g.id] || !f.met[g.id]) continue;
     if ((f.relations[g.id] || 0) > 15 && (g.relations[f.id] || 0) > 15 && chance(0.03)) {
-      f.allies[g.id] = g.allies[f.id] = true; playSfx('ally');
+      f.allies[g.id] = g.allies[f.id] = true; playSfx('ally', f.home.x, f.home.y);
       chron(`🛡️ ${f.name} dan ${g.name} bersekutu menghadapi kekuatan ${d.name}.`, (f.home.x + g.home.x) / 2, (f.home.y + g.home.y) / 2, f.id);
     }
   }
