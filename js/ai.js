@@ -29,6 +29,7 @@ function factionMetrics(f) {
 function factionThink(f) {
   if (!f.alive) return;
   const m = f.m = factionMetrics(f);
+  if (!m.vill.length && !m.kids && m.pop > 0) toWork(f, m); // tanpa pekerja: prajurit meletakkan senjata
   updateThreat(f);
   computePosts(f);
   allocateJobs(f, m);
@@ -42,6 +43,16 @@ function factionThink(f) {
   if (!f.homeT || S.t > f.homeT) { f.homeT = S.t + 5; assignHomes(f, m); }
   updateCampaign(f, m);
   f.mode = modeText(f, m);
+}
+
+// suku tanpa warga/anak: satu prajurit (atau kepala suku bila tinggal sendiri) beralih menjadi warga
+function toWork(f, m) {
+  const u = m.sold.filter(x => !x.hidden && !x.ride && x.type !== 'kepala')[0] || m.sold.find(x => !x.hidden && !x.ride);
+  if (!u) return;
+  if (u.type === 'kepala') { f.leader = null; f.leaderT = S.t + DAY * 2; }
+  releaseTarget(u);
+  u.type = 'warga'; u.maxhp = UT.warga.hp; u.hp = Math.min(u.hp, u.maxhp); u.squad = false; u.job = null; u.state = 'idle'; u.tgt = null; u.path = null;
+  chron(`🌾 Tanpa warga tersisa, ${u.name} meletakkan senjata dan menjadi warga ${f.name} agar suku tetap hidup.`, u.x, u.y, f.id);
 }
 
 // ---------- Ancaman ----------
@@ -88,6 +99,7 @@ function allocateJobs(f, m) {
   let wG = f.want.gold > 0 ? 0.22 : (m.barracks.length ? 0.1 : 0.03) * lvl(f.res.gold, 150, 450);
   const tot = wF + wW + wS + wG;
   const want = { build: builders, food: Math.round(rest * wF / tot), stone: Math.round(rest * wS / tot), gold: Math.round(rest * wG / tot), wood: 0 };
+  if (m.pop < 6 && f.res.food < 140) { want.food = rest; want.stone = 0; want.gold = 0; } // bertahan hidup: semua cari makan supaya bisa lahir lagi
   want.wood = Math.max(0, rest - want.food - want.stone - want.gold);
   const have = { build: 0, food: 0, wood: 0, stone: 0, gold: 0 };
   for (const u of V) if (u.job && have[u.job] != null) have[u.job]++;

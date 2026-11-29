@@ -27,17 +27,19 @@ c.run(`createWorld({ factions: 2, w: 160, h: 110, villagers: 10, seed: 5, map: '
   for (let k = 0; k < 10; k++) spawnUnit(A, 'prajurit', A.home.x + (k % 4), A.home.y + 3);
   A.met[B.id] = B.met[A.id] = true; declareWar(A, B, 'uji');`);
 assert(c.run('regionAt(A.home.x, A.home.y) !== regionAt(B.home.x, B.home.y)'), 'tribes start on different islands');
-let landed = false, warships = false, midInvasion = null;
-for (let step = 0; step < 18 * 60 && !landed; step++) {
+let landed = false, warships = false, midInvasion = null, chronLanding = false;
+for (let step = 0; step < 18 * 60 && !(chronLanding && landed); step++) {
   c.run('for (let i = 0; i < 20; i++) simTick(0.1); if (!A.war[B.id]) declareWar(A, B, "uji");');
   warships = warships || c.run("S.units.some(u => u.type === 'kapalperang' && !u.dead)");
   if (!midInvasion && c.run("S.units.some(u => u.type === 'kapal' && u.mission && u.mission.kind === 'invade' && u.cargo.length > 0)")) midInvasion = c.run('serializeWorld()');
   // pasukan berdiri di daratan lain (bukan pulaunya sendiri) yang berisi bangunan musuh
-  landed = c.run("S.units.some(u => !u.dead && !u.hidden && UT[u.type].mil && !UT[u.type].naval && regionAt(u.x, u.y) >= 0 && regionAt(u.x, u.y) !== regionAt(S.factions[u.f].home.x, S.factions[u.f].home.y) && S.buildings.some(b => b.f !== u.f && hostile(u.f, b.f) && regionAt(b.x, b.y) === regionAt(u.x, u.y)))");
+  chronLanding = chronLanding || c.run("S.log.some(e => /mendaratkan pasukan/.test(e.text))");
+  // setelah pendaratan tercatat: pasukan penyerbu berdiri di daratan lain yang berisi bangunan musuh
+  if (chronLanding) landed = landed || c.run("S.units.some(u => !u.dead && !u.hidden && u.squad && UT[u.type].mil && !UT[u.type].naval && regionAt(u.x, u.y) >= 0 && regionAt(u.x, u.y) !== regionAt(S.factions[u.f].home.x, S.factions[u.f].home.y) && S.buildings.some(b => b.f !== u.f && hostile(u.f, b.f) && regionAt(b.x, b.y) === regionAt(u.x, u.y)))");
 }
 assert(warships, 'AI built a warship during the war');
-assert(landed, 'an army landed on the enemy island: ' + c.run("JSON.stringify(S.log.slice(-12).map(e => e.text))"));
-assert(c.run("S.log.some(e => /mendaratkan pasukan/.test(e.text))"), 'landing chronicled');
+assert(chronLanding, 'landing chronicled: ' + c.run("JSON.stringify(S.log.slice(-12).map(e => e.text))"));
+assert(landed, 'the invading army stood on the enemy island');
 
 // 3) simpan di tengah penyerbuan, muat, lanjut
 assert(midInvasion, 'captured a save while an invasion fleet sailed');

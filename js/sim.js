@@ -71,7 +71,7 @@ function makeFaction(def, x, y, nomad, id, t) {
     campaign: null, campaignCD: DAY * 1.5, alarm: null, threat: 0, mode: 'Mendirikan desa', want: { wood: 0, stone: 0, gold: 0 },
     stats: { born: 0, died: 0, kills: 0, built: 0, maxPop: 0, founded: t, fish: 0 }, home: { x: x + 0.5, y: y + 0.5 }, popCap: 0,
     birthT: t + 20, nextThink: rnd(0, 1), nextDiplo: rnd(0, 3), wallPlan: null, camp: null, scarce: {}, area: 0, posts: [], m: null,
-    famineT: 0, born: t,
+    famineT: 0, born: t, declineT: 0,
   };
 }
 function makeBuilding(fid, age, type, x, y, id, t) {
@@ -630,6 +630,8 @@ const jobRes = j => j === 'food' ? 'food' : j;
 function updateSoldier(u, f, dt) {
   const c = f.campaign && u.squad ? f.campaign : null;
   if (!c && u.squad) u.squad = false;
+  // ransum: prajurit makan dari lumbung suku (jalur pasokan), kecuali sedang bertarung
+  if (u.hunger < 30 && u.state !== 'engage' && f.res.food >= 8) { f.res.food -= 8; u.hunger = 100; }
   const fleeAt = u.type === 'kepala' ? 0.55 : 0.3;
   if (u.hp < u.maxhp * fleeAt && u.state !== 'retreat' && !(c && c.state === 'march' && u.type !== 'kepala' && chance(0.3))) { u.squad = false; setTask(u, 'retreat', null); }
   if (u.thinkT <= 0 && u.state !== 'retreat') {
@@ -650,7 +652,7 @@ function updateSoldier(u, f, dt) {
       const home = nearestBld(f, u.x, u.y, b => b.done && (b.type === 'balai' || b.type === 'benteng' || b.type === 'barak'), regionAt(u.x, u.y)) || null;
       const hx = home ? home.x + 1 : f.home.x, hy = home ? home.y + 1 : f.home.y;
       if (dist2(u.x, u.y, hx, hy) < 16) {
-        u.moving = false; u.hp = Math.min(u.maxhp, u.hp + dt * 4);
+        u.moving = false; if (u.hunger > 0) u.hp = Math.min(u.maxhp, u.hp + dt * 4); // kelaparan: tidak bisa pulih
         if (u.hp >= u.maxhp * 0.9 && (!c || c.state === 'retreat')) { u.state = 'idle'; u.squad = false; }
         return;
       }
@@ -1000,7 +1002,7 @@ function updateUnit(u, dt) {
     if (u.state === 'sleep' && !isNight()) { unhide(u, S.byId.get(u.inside)); return; }
     if (u.state === 'hide' && (!f.alarm || S.t - f.alarm.t > 6)) { unhide(u, S.byId.get(u.inside)); return; }
     if (u.state !== 'sleep' && u.state !== 'hide') unhide(u, S.byId.get(u.inside));
-    if (u.hidden && u.hp < u.maxhp) u.hp = Math.min(u.maxhp, u.hp + dt * 1.5);
+    if (u.hidden && u.hp < u.maxhp && u.hunger > 0) u.hp = Math.min(u.maxhp, u.hp + dt * 1.5);
     return;
   }
   u.stuckT -= dt;
@@ -1115,7 +1117,7 @@ function factionSecond(f) {
   f.stats.maxPop = Math.max(f.stats.maxPop, pop);
   const balai = nearestBld(f, f.home.x, f.home.y, b => b.done && b.type === 'balai');
   if (balai) { f.home.x = balai.x + 1.5; f.home.y = balai.y + 1.5; f.camp = null; }
-  const sI = seasonIdx(), needFood = 120 + pop * (sI === 2 ? 26 : sI === 3 ? 16 : 11);
+  const sI = seasonIdx(), needFood = pop < 8 ? 50 + pop * 8 : 120 + pop * (sI === 2 ? 26 : sI === 3 ? 16 : 11); // suku kecil: cukup sedikit cadangan untuk tumbuh lagi
   const civ = S.units.filter(u => u.f === f.id && !UT[u.type].mil && !UT[u.type].naval).length, maxCiv = 50 + f.age * 12;
   if (balai && pop < f.popCap && civ < maxCiv && f.res.food >= needFood && S.t >= f.birthT) {
     f.res.food -= 50;
@@ -1146,13 +1148,21 @@ function factionSecond(f) {
     }
   }
   // musnah?
-  if (pop === 0 || (!S.buildings.some(b => b.f === f.id) && !S.units.some(u => u.f === f.id && u.type === 'warga'))) eliminateFaction(f);
+  if (pop === 0 || (!S.buildings.some(b => b.f === f.id) && !S.units.some(u => u.f === f.id && u.type === 'warga'))) { eliminateFaction(f); return; }
+  if (pop <= 2) { if (!f.declineT) f.declineT = S.t; else if (S.t - f.declineT > DAY * 3) collapseFaction(f); }
+  else f.declineT = 0;
 }
-function eliminateFaction(f) {
+// suku yang tinggal ≤2 jiwa terlalu lama: runtuh; sisanya bergabung dengan tetangga paling bersahabat
+function collapseFaction(f) {
+  let host = null, best = -Infinity;
+  for (const g of S.factions) if (g.alive && g.id !== f.id && !f.war[g.id] && (f.relations[g.id] || 0) > best) { best = f.relations[g.id] || 0; host = g; }
+  eliminateFaction(f, host, host ? `🍂 ${f.name} runtuh — sisa warganya bergabung dengan ${host.name}.` : `🍂 ${f.name} runtuh dan lenyap dari sejarah.`);
+}
+function eliminateFaction(f, absorber = null, msg = null) {
   if (!f.alive) return;
   f.alive = false;
-  let conq = null, best = 0;
-  for (const g of S.factions) if (g.alive && g.id !== f.id && f.war[g.id] && (f.warLoss[g.id] || 0) >= best) { best = f.warLoss[g.id] || 0; conq = g; }
+  let conq = absorber, best = 0;
+  if (!conq) for (const g of S.factions) if (g.alive && g.id !== f.id && f.war[g.id] && (f.warLoss[g.id] || 0) >= best) { best = f.warLoss[g.id] || 0; conq = g; }
   for (const u of S.units) if (u.f === f.id) {
     if (conq && u.type !== 'kepala') { releaseTarget(u); u.f = conq.id; u.state = 'idle'; u.squad = false; u.job = null; u.tgt = null; u.path = null; }
     else killUnit(u, null);
@@ -1162,7 +1172,7 @@ function eliminateFaction(f) {
   f.war = {}; f.campaign = null;
   S.deadFactions++;
   playSfx('gong');
-  chron(conq ? `💀 ${f.name} telah ditaklukkan oleh ${conq.name}! Para penyintas bergabung dengan pemenang.` : `💀 ${f.name} telah musnah dari dunia.`, f.home.x, f.home.y, f.id);
+  chron(msg || (conq ? `💀 ${f.name} telah ditaklukkan oleh ${conq.name}! Para penyintas bergabung dengan pemenang.` : `💀 ${f.name} telah musnah dari dunia.`), f.home.x, f.home.y, f.id);
 }
 
 // ---------- Suku pengembara baru ----------
