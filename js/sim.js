@@ -407,7 +407,7 @@ function engage(u, t, dt) {
 
 // ---------- Perilaku warga ----------
 const GATHER_RATE = { wood: 0.75, stone: 0.5, gold: 0.45, food: 0.85 };
-function carryCap(f) { return 10 + f.age * 2; }
+function carryCap(f) { return 12 + f.age * 3; } // lebih banyak per angkut = lebih sedikit bolak-balik
 function updateVillager(u, f, dt) {
   // bahaya: musuh dekat → mengungsi / melawan
   if (u.thinkT <= 0) {
@@ -543,7 +543,7 @@ function updateVillager(u, f, dt) {
       if (u.path && u.pi < u.path.length) stepMove(u, dt); else u.atk = 0.3;
       const mult = (sIdx === 2 ? 1.25 : sIdx === 0 ? 1.0 : 1.1) * (S.weather.type === 'hujan' ? 1.15 : 1) * (1 + 0.15 * f.age);
       u.carry += dt * 0.75 * mult; u.ctype = 'food';
-      if (u.carry >= carryCap(f)) { u.state = 'toDrop'; u.path = null; u.keepFarm = true; }
+      if (u.carry >= carryCap(f) * 1.6) { u.state = 'toDrop'; u.path = null; u.keepFarm = true; } // petani: muatan lebih besar, lebih jarang pulang
       return;
     }
     case 'hunt': {

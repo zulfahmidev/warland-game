@@ -187,7 +187,7 @@ function assignHomes(f) {
 // ---------- Perencanaan bangunan ----------
 function addWant(f, cost) { for (const k of ['wood', 'stone', 'gold']) { const d = (cost[k] || 0) - f.res[k]; if (d > 0) f.want[k] += d; } }
 function needGudang(f, m) {
-  if ((m.blds.gudang || 0) >= 2 + Math.floor(m.pop / 15) || m.sites.some(b => b.type === 'gudang')) return false;
+  if ((m.blds.gudang || 0) >= 2 + Math.floor(m.pop / 12) || m.sites.some(b => b.type === 'gudang')) return false;
   const groups = {};
   for (const u of m.vill) {
     const r = u.tgt;
@@ -196,7 +196,7 @@ function needGudang(f, m) {
     const drop = nearestDrop(f, r.x, r.y);
     g.n++; g.sx += r.x; g.sy += r.y; g.d += drop ? distf(drop.x + 1, drop.y + 1, r.x, r.y) : 30;
   }
-  let best = null, bv = 11;
+  let best = null, bv = 9; // gudang baru bila rata-rata jarak setor > 9 petak
   for (const k in groups) { const g = groups[k]; if (g.n < 2) continue; const avg = g.d / g.n; if (avg > bv) { bv = avg; best = { x: g.sx / g.n, y: g.sy / g.n }; } }
   if (best) { f.gAnchor = best; return true; }
   return false;
