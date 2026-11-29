@@ -3,6 +3,7 @@
 const JOBS = ['build', 'food', 'wood', 'stone', 'gold'];
 const BUSY = ['flee', 'hide', 'fight', 'sleep', 'toSleep', 'toEat'];
 const anyWar = f => S.factions.some(g => g.alive && f.war[g.id]);
+const minorSite = type => !!(BT[type].wall || BT[type].bridge); // situs 1 petak: 1 tukang, tidak menahan pembangunan lain
 
 function factionMetrics(f) {
   const m = { vill: [], kids: 0, sold: [], pop: 0, blds: {}, sites: [], repairs: [], farms: [], drops: [], barracks: [] };
@@ -31,6 +32,7 @@ function factionThink(f) {
   allocateJobs(f, m);
   planBuildings(f, m);
   planWalls(f, m);
+  planBridges(f, m);
   planMilitary(f, m);
   ageUp(f, m);
   if (!f.homeT || S.t > f.homeT) { f.homeT = S.t + 5; assignHomes(f, m); }
@@ -67,7 +69,7 @@ function allocateJobs(f, m) {
   if (!n) return;
   const sIdx = seasonIdx();
   let siteNeed = 0;
-  for (const b of m.sites) if (!b.unreach || b.unreach < S.t) siteNeed += BT[b.type].wall ? 1 : Math.min(3, 1 + Math.floor(BT[b.type].time / 25));
+  for (const b of m.sites) if (!b.unreach || b.unreach < S.t) siteNeed += minorSite(b.type) ? 1 : Math.min(3, 1 + Math.floor(BT[b.type].time / 25));
   siteNeed += Math.min(2, m.repairs.length);
   const builders = siteNeed ? Math.min(siteNeed, Math.max(1, Math.round(n * 0.35))) : 0;
   const rest = n - builders;
@@ -105,7 +107,7 @@ function pickSite(f, u) {
   const m = f.m || factionMetrics(f);
   for (const b of m.sites.concat(m.repairs)) {
     if (b.dead || (b.unreach && b.unreach > S.t)) continue;
-    const lim = BT[b.type].wall ? 1 : 3;
+    const lim = minorSite(b.type) ? 1 : 3;
     if ((counts.get(b.id) || 0) >= lim) continue;
     const s = distf(u.x, u.y, b.x, b.y) + (b.done ? 8 : 0) + (BT[b.type].wall ? 4 : 0);
     if (s < bs) { bs = s; best = b; }
@@ -234,7 +236,7 @@ function siteReachable(f, type, s) {
 function planBuildings(f, m) {
   f.want = { wood: 0, stone: 0, gold: 0 };
   const has = t => m.blds[t] || 0, pop = m.pop;
-  let nonWall = m.sites.filter(b => !BT[b.type].wall).length;
+  let nonWall = m.sites.filter(b => !minorSite(b.type)).length;
   const maxSites = 1 + Math.floor(m.vill.length / 7);
   const plans = [];
   if (!has('balai')) plans.push('balai');
@@ -305,6 +307,69 @@ function planWalls(f, m) {
     placed++;
   }
   if (!remaining) f.wallPlan.done = true;
+}
+
+// ---------- Jembatan ----------
+const BRIDGE_MAX = 5; // panjang maksimum (petak air dangkal)
+function planBridges(f, m) {
+  const P = f.bridgePlan;
+  if (P) { // bangun petak demi petak dari tepi sendiri, supaya tukang selalu bisa mencapai petak berikutnya
+    const cur = P.site != null ? S.byId.get(P.site) : null;
+    if (P.site != null && (!cur || cur.dead)) { f.bridgePlan = null; return; }
+    if (cur && !cur.done) return;
+    if (P.i >= P.tiles.length) {
+      f.bridgePlan = null; f.stats.bridges = (f.stats.bridges || 0) + 1;
+      const t = P.tiles[P.tiles.length >> 1];
+      chron(`🌉 ${f.name} menyelesaikan jembatan menyeberangi sungai.`, t % S.w, (t / S.w) | 0, f.id);
+      return;
+    }
+    const ti = P.tiles[P.i], x = ti % S.w, y = (ti / S.w) | 0;
+    if (S.terrain[ti] !== T_SHAL || S.block[ti] >= 0 || (S.territory[ti] >= 0 && S.territory[ti] !== f.id && !hostile(f.id, S.territory[ti]))) { f.bridgePlan = null; return; }
+    if (unitOnTile(x, y)) return;
+    const cost = BT.jembatan.cost;
+    if (!canAfford(f, cost, 30)) { addWant(f, cost); return; }
+    pay(f, cost);
+    P.site = placeBuilding(f, 'jembatan', x, y).id; P.i++;
+    return;
+  }
+  if (m.pop < 10 || (m.blds.rumah || 0) < 2 || f.res.wood < 120 || S.t < (f.bridgeT || 0) || !S.region) return; // desa dasar dulu, baru menyeberang
+  f.bridgeT = S.t + 20;
+  const tiles = findBridgeSpot(f);
+  if (!tiles) return;
+  f.bridgePlan = { tiles, i: 0, site: null };
+  const t = tiles[tiles.length >> 1];
+  chron(`🌉 ${f.name} mulai membangun jembatan.`, t % S.w, (t / S.w) | 0, f.id);
+}
+// ruas air dangkal terpendek & paling berharga dari daratan rumah ke daratan lain
+function findBridgeSpot(f) {
+  const W = S.w, H = S.h, reg = S.region, home = regionAt(f.home.x, f.home.y);
+  if (home < 0) return null;
+  let best = null, bs = Infinity;
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x;
+    if (S.territory[i] !== f.id || reg[i] !== home || !TER_COST[S.terrain[i]] || S.block[i] >= 0) continue;
+    for (let d = 0; d < 4; d++) {
+      const dx = DX8[d], dy = DY8[d];
+      if (S.terrain[i + dy * W + dx] !== T_SHAL) continue;
+      const tiles = []; let end = -1;
+      for (let k = 1; k <= BRIDGE_MAX + 1; k++) {
+        const xx = x + dx * k, yy = y + dy * k;
+        if (!inB(xx, yy)) break;
+        const j = yy * W + xx;
+        if (S.terrain[j] === T_SHAL && S.block[j] < 0) { tiles.push(j); continue; }
+        if (TER_COST[S.terrain[j]] && reg[j] >= 0) end = j;
+        break;
+      }
+      if (end < 0 || !tiles.length || tiles.length > BRIDGE_MAX || reg[end] === home || S.regionSize[reg[end]] < 40) continue;
+      const ex = end % W, ey = (end / W) | 0, own = S.territory[end];
+      if (own >= 0 && own !== f.id && !hostile(f.id, own) && f.relations[own] > 20) continue; // jangan menjembatani ke tetangga yang bersahabat tanpa alasan
+      let val = 0;
+      for (const r of S.resources) if (Math.abs(r.x - ex) <= 7 && Math.abs(r.y - ey) <= 7) val++;
+      const s = tiles.length * 4 + distf(x, y, f.home.x, f.home.y) * 0.3 - Math.min(val, 20) * 0.6;
+      if (s < bs) { bs = s; best = tiles; }
+    }
+  }
+  return best;
 }
 
 // ---------- Militer ----------

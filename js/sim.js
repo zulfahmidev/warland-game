@@ -15,6 +15,7 @@ const BT = {
   tembok:  { name: 'Tembok',          w: 1, h: 1, hp: 260,  cost: { wood: 6 },   time: 5, wall: true, armor: 2 },
   gerbang: { name: 'Gerbang',         w: 1, h: 1, hp: 420,  cost: { wood: 12, stone: 6 }, time: 8, wall: true, gate: true, armor: 3 },
   benteng: { name: 'Benteng',         w: 3, h: 3, hp: 2600, cost: { stone: 320, wood: 120, gold: 60 }, time: 80, age: 1, influence: 12, armor: 6, shoot: { r: 8.5, dmg: 11, cd: 1 }, light: true, drop: true, shelter: 16 },
+  jembatan: { name: 'Jembatan',       w: 1, h: 1, hp: 300,  cost: { wood: 25 },  time: 9, bridge: true, armor: 1 },
   monumen: { name: 'Monumen Agung',   w: 3, h: 3, hp: 3200, cost: { stone: 450, gold: 350, wood: 200 }, time: 140, age: 2, influence: 16, armor: 6, light: true },
 };
 const UT = {
@@ -135,6 +136,7 @@ function wallCost(f, type) { if (type === 'tembok') return f.age >= 1 ? { stone:
 function onBuilt(b, quiet) {
   const f = S.factions[b.f], D = BT[b.type];
   b.done = true; b.hp = b.maxhp;
+  if (D.bridge) S.regionDirty = true;
   f.popCap = popCapOf(f);
   S.territoryDirty = true;
   if (!quiet) {
@@ -157,6 +159,7 @@ function destroyBuilding(b, byF) {
   for (let n = 0; n < 14 * b.w; n++) S.particles.push({ x: b.x + rnd(0, b.w), y: b.y + rnd(0, b.h), vx: rnd(-1, 1), vy: rnd(-2.5, -0.5), life: rnd(0.8, 1.8), col: pick(['#777', '#999', '#5a3a1e', '#f08030']), g: 3 });
   S.marks.push({ x: b.x, y: b.y, w: b.w, h: b.h, t: S.t, kind: 'puing' });
   for (const u of S.units) if (u.inside === b.id) unhide(u, b);
+  if (D.bridge) { S.regionDirty = true; for (const u of S.units) if (!u.dead && Math.floor(u.x) === b.x && Math.floor(u.y) === b.y) unstick(u); } // yang berdiri di jembatan runtuh pindah ke darat
   if (b.worker) { const w = S.byId.get(b.worker); if (w) w.state = 'idle'; }
   f.popCap = popCapOf(f);
   S.territoryDirty = true;
@@ -804,6 +807,7 @@ function worldSecond() {
   const deer = S.units.filter(u => u.f < 0).length;
   if (deer < S.deerTarget && chance(0.05)) spawnHerd();
   if (S.territoryDirty) computeTerritory();
+  if (S.regionDirty) computeRegions();
   S.marks = S.marks.filter(m => S.t - m.t < (m.kind === 'puing' ? DAY * 1.5 : DAY * 0.8));
 }
 function unitOnTile(x, y) { let r = false; forUnitsNear(x + 0.5, y + 0.5, 0.8, () => { r = true; }); return r; }
@@ -895,6 +899,8 @@ function findStartSpot(minDistTerr, minDistHome, rng = Math.random) {
     if (S.terrain[i] !== T_GRASS) continue;
     let ok = true;
     for (const f of S.factions) if (f.alive && distf(x, y, f.home.x, f.home.y) < minDistHome) { ok = false; break; }
+    let sameIsle = 0; // sebar suku ke daratan/pulau berbeda bila memungkinkan
+    if (S.region) for (const f of S.factions) if (f.alive && regionAt(f.home.x, f.home.y) === S.region[i]) sameIsle++;
     if (!ok) continue;
     let s = 0, land = 0, terr = 0;
     for (let yy = y - 8; yy <= y + 8; yy += 2) for (let xx = x - 8; xx <= x + 8; xx += 2) {
@@ -907,7 +913,7 @@ function findStartSpot(minDistTerr, minDistHome, rng = Math.random) {
     if (terr > 0 || land < 60) continue;
     for (let yy = y - 3; yy <= y + 3; yy++) for (let xx = x - 3; xx <= x + 3; xx++) if (!inB(xx, yy) || !TER_COST[S.terrain[tI(xx, yy)]]) ok = false;
     if (!ok) continue;
-    s += land * 0.3 + rng() * 10;
+    s += land * 0.3 + rng() * 10 - sameIsle * 12;
     if (s > bs) { bs = s; best = [x, y]; }
   }
   return best;
@@ -964,6 +970,7 @@ function simTick(dt) {
 function createWorld(opts) {
   const rng = newWorldState(opts);
   S.maxFactions = opts.factions;
+  computeRegions();
   const defs = FACTION_DEFS.slice().sort(() => rng() - 0.5).slice(0, opts.factions);
   const minD = Math.min(S.w, S.h) * (opts.factions > 4 ? 0.3 : 0.4);
   for (const def of defs) {

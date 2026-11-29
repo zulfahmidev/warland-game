@@ -9,7 +9,7 @@ const SAVE_VERSION = 2;
 const SAVE_GAME = 'dunia-suku';
 const SAVE_ENTITY = { unit: 1, bld: 1, res: 1 };
 const SAVE_TYPED = { Uint8Array, Int16Array, Int32Array, Uint32Array, Float32Array };
-const SAVE_SKIP = { byId: 1, ugrid: 1, rgrid: 1, borderPaths: 1, particles: 1 }; // dibangun ulang saat dimuat
+const SAVE_SKIP = { byId: 1, ugrid: 1, rgrid: 1, borderPaths: 1, particles: 1, region: 1, wregion: 1, regionSize: 1, wregionSize: 1 }; // dibangun ulang saat dimuat
 const isEntity = v => v !== null && typeof v === 'object' && SAVE_ENTITY[v.kind] === 1 && typeof v.id === 'number';
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const SAVE_TRIAL_TICKS = 31; // > 3 detik: mencakup otak suku (1 s), diplomasi (3 s) & tiap-detik
@@ -256,6 +256,7 @@ function attachWorld(ns, secAcc) {
   S = ns;
   for (const r of S.resources) S.rgrid[((r.y / CELL) | 0) * S.gw + ((r.x / CELL) | 0)].push(r);
   rebuildUnitGrid();
+  computeRegions();
   for (const f of S.factions) f.m = f.alive ? factionMetrics(f) : null;
   _secAcc = secAcc;
 }

@@ -269,6 +269,7 @@ function renderMenu() {
     el.innerHTML = `${back}<h2 style="margin:0 0 6px">🌱 Dunia Baru</h2><p class="muted" style="margin:0">Atur dunianya, lalu tonton sejarahnya berjalan sendiri.</p>
       <div class="form">
         <label>Jumlah suku <select id="oF">${[2, 3, 4, 5, 6, 7, 8].map(n => `<option ${n === 5 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>Bentuk dunia <select id="oM"><option value="acak" selected>Acak</option>${MAP_TYPES.map(t => `<option value="${t}">${MAP_NAME[t]}</option>`).join('')}</select></label>
         <label>Ukuran dunia <select id="oS"><option value="120x84">Kecil</option><option value="160x110" selected>Sedang</option><option value="210x140">Besar</option></select></label>
         <label>Warga awal <select id="oV">${[6, 8, 10, 12].map(n => `<option ${n === 8 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label>Seed <input id="oSeed" inputmode="numeric" value="${Math.floor(Math.random() * 1e6)}"></label>
@@ -297,7 +298,7 @@ function renderMenu() {
   }
   const alive = S ? S.factions.filter(f => f.alive).length : 0;
   el.innerHTML = `<h1 class="mtitle">🌍 Dunia Suku</h1><p class="msub">Simulasi peradaban yang hidup sendiri — kamu menontonnya.</p>
-    ${S ? `<div class="mstate">Dunia berjalan · Tahun ${yearNum()} · Hari ${dayNum()} · ${alive} suku · ${S.units.filter(u => u.f >= 0).length} jiwa</div>` : ''}
+    ${S ? `<div class="mstate">Dunia ${MAP_NAME[S.mapType] || ''} · Tahun ${yearNum()} · Hari ${dayNum()} · ${alive} suku · ${S.units.filter(u => u.f >= 0).length} jiwa</div>` : ''}
     <div class="mlist">
       ${S ? mbtn('▶', 'Lanjutkan', 'Kembali ke dunia yang sedang berjalan', 'closeMenu()', true) : ''}
       ${mbtn('🌱', 'Dunia Baru', 'Ciptakan dunia dengan pengaturanmu', "openMenu('new')", !S)}
@@ -309,7 +310,8 @@ function renderMenu() {
 }
 function startFromMenu() {
   const [w, h] = $('oS').value.split('x').map(Number);
-  startWorld({ factions: +$('oF').value, w, h, villagers: +$('oV').value, seed: (+$('oSeed').value || Math.floor(Math.random() * 1e6)) });
+  const seed = +$('oSeed').value || Math.floor(Math.random() * 1e6), mv = $('oM').value;
+  startWorld({ factions: +$('oF').value, w, h, villagers: +$('oV').value, seed, map: mv === 'acak' ? MAP_TYPES[seed % MAP_TYPES.length] : mv });
   closeMenu(true);
 }
 const openHelp = () => openMenu('help');

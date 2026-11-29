@@ -70,6 +70,24 @@ function updateTerritoryOverlay() {
 }
 
 // ---------- Elemen ----------
+// jembatan: geladak papan di atas air, arahnya mengikuti daratan/jembatan di sebelahnya
+function drawBridge(b) {
+  const px = b.x * TS, py = b.y * TS;
+  const link = (dx, dy) => { const x = b.x + dx, y = b.y + dy; if (!inB(x, y)) return false; const j = tI(x, y); if (TER_COST[S.terrain[j]]) return true; const e = S.byId.get(S.block[j]); return !!(e && e.kind === 'bld' && BT[e.type].bridge); };
+  const horiz = (link(1, 0) || link(-1, 0)) && !(link(0, 1) && link(0, -1));
+  ctx.globalAlpha = b.done ? 1 : 0.35 + 0.5 * Math.min(1, b.prog / BT.jembatan.time);
+  ctx.fillStyle = 'rgba(0,0,0,.25)';
+  if (horiz) ctx.fillRect(px, py + 4, TS, TS - 6); else ctx.fillRect(px + 3, py + 1, TS - 6, TS);
+  for (let k = 0; k < 5; k++) {
+    ctx.fillStyle = k % 2 ? '#9a6a38' : '#8a5a2b';
+    if (horiz) ctx.fillRect(px + k * 3.2, py + 3, 3, TS - 7); else ctx.fillRect(px + 3, py + k * 3.2, TS - 6, 3);
+  }
+  ctx.fillStyle = '#5a3a1e';
+  if (horiz) { ctx.fillRect(px, py + 2, TS, 1.5); ctx.fillRect(px, py + TS - 4.5, TS, 1.5); }
+  else { ctx.fillRect(px + 2, py, 1.5, TS); ctx.fillRect(px + TS - 3.5, py, 1.5, TS); }
+  ctx.globalAlpha = 1;
+  if (b.hp < b.maxhp && b.done && CAM.z > 1.1) bar(px + 2, py - 2, TS - 4, b.hp / b.maxhp, '#5fd36e');
+}
 function drawFarm(b) {
   const px = b.x * TS, py = b.y * TS, w = b.w * TS, h = b.h * TS, s = seasonIdx();
   ctx.fillStyle = '#6e4c2a'; ctx.fillRect(px + 1, py + 1, w - 2, h - 2);
@@ -243,7 +261,7 @@ function render(rdt) {
   }
   const inView = (x, y, m = 3) => x > vx0 / TS - m && x < vx1 / TS + m && y > vy0 / TS - m && y < vy1 / TS + m + 2;
   // lapisan tanah: ladang, puing, makam, perkemahan
-  for (const b of S.buildings) if (BT[b.type].farm && inView(b.x, b.y)) drawFarm(b);
+  for (const b of S.buildings) if (inView(b.x, b.y)) { if (BT[b.type].farm) drawFarm(b); else if (BT[b.type].bridge) drawBridge(b); }
   for (const mk of S.marks) {
     if (!inView(mk.x, mk.y)) continue;
     const a = 1 - (S.t - mk.t) / (mk.kind === 'puing' ? DAY * 1.5 : DAY * 0.8);
@@ -256,7 +274,7 @@ function render(rdt) {
   // objek terurut kedalaman
   const objs = [];
   for (const r of S.resources) if (inView(r.x, r.y)) objs.push([r.y + 1, 0, r]);
-  for (const b of S.buildings) if (!BT[b.type].farm && inView(b.x, b.y, 5)) objs.push([b.y + b.h, 1, b]);
+  for (const b of S.buildings) if (!BT[b.type].farm && !BT[b.type].bridge && inView(b.x, b.y, 5)) objs.push([b.y + b.h, 1, b]);
   for (const u of S.units) if (!u.hidden && !u.dead && inView(u.x, u.y)) objs.push([u.y + 0.2, 2, u]);
   objs.sort((a, b) => a[0] - b[0]);
   for (const o of objs) { if (o[1] === 0) drawRes(o[2]); else if (o[1] === 1) drawBuilding(o[2]); else drawUnit(o[2]); }
@@ -297,7 +315,7 @@ function drawMini() {
   mctx.drawImage(terrMini, 0, 0, w, h);
   mctx.drawImage(terrOverlay, 0, 0, w, h);
   mctx.drawImage(terrOverlay, 0, 0, w, h);
-  for (const b of S.buildings) { mctx.fillStyle = S.factions[b.f].color; mctx.fillRect(b.x * sx, b.y * sy, Math.max(2, b.w * sx), Math.max(2, b.h * sy)); }
+  for (const b of S.buildings) { mctx.fillStyle = BT[b.type].bridge ? '#8a5a2b' : S.factions[b.f].color; mctx.fillRect(b.x * sx, b.y * sy, Math.max(2, b.w * sx), Math.max(2, b.h * sy)); }
   for (const u of S.units) { if (u.hidden) continue; mctx.fillStyle = u.f < 0 ? '#c8a070' : UT[u.type].mil ? '#fff' : S.factions[u.f].color; mctx.fillRect(u.x * sx - 0.5, u.y * sy - 0.5, 1.5 * DPR, 1.5 * DPR); }
   const vw = SW / CAM.z / TS * sx, vh = SH / CAM.z / TS * sy;
   mctx.strokeStyle = '#ffe066'; mctx.lineWidth = DPR; mctx.strokeRect(CAM.x / TS * sx - vw / 2, CAM.y / TS * sy - vh / 2, vw, vh);

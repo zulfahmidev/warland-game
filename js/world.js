@@ -11,35 +11,112 @@ const tI = (x, y) => y * S.w + x;
 const inB = (x, y) => x >= 0 && y >= 0 && x < S.w && y < S.h;
 
 // ---------- Generasi ----------
-function genTerrain(W, H, rng) {
+// Jenis peta: 'benua' (satu daratan), 'kepulauan' (pulau-pulau dipisah laut), 'sungai' (benua dibelah sungai & danau)
+const MAP_TYPES = ['benua', 'kepulauan', 'sungai'];
+const MAP_NAME = { benua: 'Benua', kepulauan: 'Kepulauan', sungai: 'Sungai & Danau' };
+function genTerrain(W, H, rng, mapType = 'benua') {
   const n1 = makeNoise(rng, 26, W, H), n2 = makeNoise(rng, 11, W, H), n3 = makeNoise(rng, 4.5, W, H);
   const m1 = makeNoise(rng, 18, W, H), m2 = makeNoise(rng, 6, W, H);
   const N = W * H, e = new Float32Array(N), m = new Float32Array(N);
+  const isles = mapType === 'kepulauan' ? islandCenters(W, H, rng) : null;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = y * W + x;
     let v = n1(x, y) * 0.55 + n2(x, y) * 0.3 + n3(x, y) * 0.15;
     const ex = Math.min(x, W - 1 - x) / (W * 0.12), ey = Math.min(y, H - 1 - y) / (H * 0.12);
     const edge = Math.min(1, ex, ey);
-    e[i] = v * (0.6 + 0.4 * edge) - (1 - edge) * 0.25;
+    if (isles) { // pulau: gundukan di sekitar pusat acak; di garis tengah antar-pulau ditekan → selalu ada selat
+      let d1 = Infinity, d2 = Infinity;
+      for (const c of isles) { const d = Math.hypot((x - c.x) / c.rx, (y - c.y) / c.ry); if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d; }
+      const strait = Math.min(1, Math.max(0, (d2 - d1 + (n2(x, y) - 0.5) * 0.5) / 0.35)); // noise → garis pantai selat tidak lurus
+      e[i] = Math.max(0, 1 - d1) * 0.9 + v * 0.35 - (1 - edge) * 0.4 - (1 - strait) * 0.9;
+    } else e[i] = v * (0.6 + 0.4 * edge) - (1 - edge) * 0.25;
     m[i] = m1(x, y) * 0.7 + m2(x, y) * 0.3;
   }
   const sorted = Array.from(e).sort((a, b) => a - b);
   const q = p => sorted[Math.floor(N * p)];
-  const deep = q(0.13), shal = q(0.19), sand = q(0.225), hill = q(0.88), mount = q(0.955);
+  const lv = isles ? [0.4, 0.53, 0.565, 0.9, 0.965] : [0.13, 0.19, 0.225, 0.88, 0.955]; // ambang laut dalam/dangkal/pasir/bukit/gunung
+  const deep = q(lv[0]), shal = q(lv[1]), sand = q(lv[2]), hill = q(lv[3]), mount = q(lv[4]);
   const ter = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
     const v = e[i];
     ter[i] = v < deep ? T_DEEP : v < shal ? T_SHAL : v < sand ? T_SAND : v >= mount ? T_MOUNT : v >= hill ? T_HILL : (m[i] > 0.56 ? T_FOREST : T_GRASS);
   }
+  if (mapType === 'sungai') carveRivers(ter, W, H, rng);
   return { ter, moist: m, elev: e };
 }
+function islandCenters(W, H, rng) {
+  const n = Math.max(4, Math.round(W * H / 2600)), mn = Math.min(W, H), out = [];
+  for (let k = 0, tries = 0; k < n && tries < 400; tries++) {
+    const r = (0.13 + rng() * 0.1) * mn, c = { x: (0.12 + rng() * 0.76) * W, y: (0.12 + rng() * 0.76) * H, rx: r * (0.8 + rng() * 0.5), ry: r * (0.8 + rng() * 0.5) };
+    if (out.some(o => Math.hypot(o.x - c.x, o.y - c.y) < (Math.max(o.rx, o.ry) + Math.max(c.rx, c.ry)) * 0.75)) continue; // beri jarak antar-pulau
+    out.push(c); k++;
+  }
+  return out;
+}
+// sungai berkelok dari satu sisi laut ke sisi lain (lebar ±2 petak, bisa dijembatani) + beberapa danau
+function carveRivers(ter, W, H, rng) {
+  const wet = (x, y) => { if (x < 0 || y < 0 || x >= W || y >= H) return; const i = y * W + x; if (ter[i] !== T_DEEP) ter[i] = T_SHAL; };
+  const rivers = 2 + (rng() < 0.5 ? 1 : 0);
+  for (let k = 0; k < rivers; k++) {
+    const horiz = (k % 2 === 0) === (W >= H);
+    let x = horiz ? 0 : (0.2 + rng() * 0.6) * W, y = horiz ? (0.2 + rng() * 0.6) * H : 0;
+    const tx = horiz ? W - 1 : (0.2 + rng() * 0.6) * W, ty = horiz ? (0.2 + rng() * 0.6) * H : H - 1;
+    const f1 = 0.08 + rng() * 0.08, f2 = 0.02 + rng() * 0.03, ph = rng() * 6.28, amp = 0.9 + rng() * 0.5;
+    for (let s = 0; s < (W + H) * 3; s++) {
+      const base = Math.atan2(ty - y, tx - x), wig = Math.sin(s * f1 + ph) * amp + Math.sin(s * f2 + ph * 2) * 0.6;
+      x += Math.cos(base + wig) * 0.7; y += Math.sin(base + wig) * 0.7;
+      const ix = Math.floor(x), iy = Math.floor(y);
+      wet(ix, iy); wet(ix + 1, iy); wet(ix, iy + 1); wet(ix + 1, iy + 1);
+      if (Math.hypot(tx - x, ty - y) < 1.5) break;
+    }
+  }
+  const lakes = 1 + Math.floor(rng() * 3);
+  for (let k = 0; k < lakes; k++) {
+    const cx = (0.2 + rng() * 0.6) * W, cy = (0.2 + rng() * 0.6) * H, r = 3 + rng() * 3;
+    for (let y = Math.floor(cy - r - 2); y <= cy + r + 2; y++) for (let x = Math.floor(cx - r - 2); x <= cx + r + 2; x++) {
+      const d = Math.hypot(x - cx, y - cy) + Math.sin(x * 1.7 + y) * 0.8;
+      if (d < r) { if (x >= 0 && y >= 0 && x < W && y < H) ter[y * W + x] = d < r - 2.5 ? T_DEEP : T_SHAL; }
+    }
+  }
+}
+
+// ---------- Wilayah daratan & perairan ----------
+// region: label daratan yang saling terhubung jalan kaki (jembatan jadi = daratan); wregion: label badan air.
+// Turunan dari medan + jembatan — tidak disimpan di file, dibangun ulang saat dimuat.
+function computeRegions() {
+  const W = S.w, H = S.h, N = W * H;
+  if (!S.region || S.region.length !== N) { S.region = new Int32Array(N); S.wregion = new Int32Array(N); }
+  const reg = S.region, wreg = S.wregion;
+  reg.fill(-1); wreg.fill(-1);
+  const bridge = i => { const b = S.block[i]; if (b < 0) return false; const e = S.byId.get(b); return !!(e && e.kind === 'bld' && BT[e.type].bridge && e.done); };
+  const isLand = i => TER_COST[S.terrain[i]] > 0 || bridge(i), isWater = i => S.terrain[i] <= T_SHAL;
+  const fill = (arr, test, sizes) => {
+    const stack = [];
+    for (let s = 0; s < N; s++) {
+      if (arr[s] >= 0 || !test(s)) continue;
+      const id = sizes.length; let n = 0;
+      arr[s] = id; stack.push(s);
+      while (stack.length) {
+        const i = stack.pop(), x = i % W; n++;
+        const nb = [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W];
+        for (const j of nb) if (j >= 0 && j < N && arr[j] < 0 && test(j)) { arr[j] = id; stack.push(j); }
+      }
+      sizes.push(n);
+    }
+  };
+  S.regionSize = []; S.wregionSize = [];
+  fill(reg, isLand, S.regionSize);
+  fill(wreg, isWater, S.wregionSize);
+  S.regionDirty = false;
+}
+const regionAt = (x, y) => { x = Math.floor(x); y = Math.floor(y); return inB(x, y) && S.region ? S.region[tI(x, y)] : -1; };
 
 // field dunia di luar peta & daftar entitas. Field baru ditambahkan di sini → dunia lama mendapat nilai bawaannya.
 function worldDefaults() {
   return {
     t: 0, nextId: 1, tick: 0, projectiles: [], particles: [], marks: [], saplings: [], log: [], history: [],
     weather: { type: 'cerah', until: 0, int: 0 }, territoryDirty: true, terrVersion: 0, borderPaths: null, contact: null,
-    pathBudget: 0, deadFactions: 0, lastSeason: -1, maxFactions: 0, deerTarget: 0,
+    pathBudget: 0, deadFactions: 0, lastSeason: -1, maxFactions: 0, deerTarget: 0, mapType: 'benua', regionDirty: true,
   };
 }
 function newWorldState(opts) {
@@ -54,7 +131,8 @@ function newWorldState(opts) {
   S.gw = gw; S.gh = gh;
   S.ugrid = Array.from({ length: gw * gh }, () => []);
   S.rgrid = Array.from({ length: gw * gh }, () => []);
-  const g = genTerrain(W, H, rng);
+  S.mapType = MAP_TYPES.includes(opts.map) ? opts.map : 'benua';
+  const g = genTerrain(W, H, rng, S.mapType);
   S.terrain = g.ter;
   // sumber daya
   const stoneN = makeNoise(rng, 9, W, H), goldN = makeNoise(rng, 7, W, H);
@@ -110,9 +188,11 @@ function removeRes(r) {
 // ---------- Keterlewatan ----------
 // mengembalikan biaya (0 = tertutup) untuk unit faksi fid. breach: dinding/bangunan musuh dianggap bisa dilewati (untuk diserang)
 function tileCost(i, fid, breach) {
-  const t = S.terrain[i], base = TER_COST[t];
-  if (!base) return 0;
-  const b = S.block[i];
+  const t = S.terrain[i], base = TER_COST[t], b = S.block[i];
+  if (!base) { // air/gunung: hanya jembatan yang sudah jadi
+    if (b >= 0) { const e = S.byId.get(b); if (e && e.kind === 'bld' && BT[e.type].bridge && e.done) return 1; }
+    return 0;
+  }
   if (b < 0) return base;
   const e = S.byId.get(b);
   if (!e) return base;
