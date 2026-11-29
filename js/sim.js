@@ -26,6 +26,7 @@ const UT = {
   pemanah:  { name: 'Pemanah',     hp: 60,  dmg: 7,  armor: 0, range: 6.5, cd: 1.6, speed: 2.3, cost: { food: 45, wood: 45, gold: 10 }, time: 16, mil: true, ranged: true, bld: 0.25, val: 0.9 },
   ksatria:  { name: 'Ksatria',     hp: 160, dmg: 14, armor: 3, range: 1.3, cd: 1.1, speed: 3.6, cost: { food: 90, gold: 70 }, time: 24, mil: true, age: 1, bld: 0.5, val: 1.8 },
   kepala:   { name: 'Kepala Suku', hp: 200, dmg: 13, armor: 3, range: 1.2, cd: 1.0, speed: 2.2, mil: true, leader: true, bld: 0.6, val: 1.5 },
+  kapalperang: { name: 'Kapal Perang', hp: 260, dmg: 9, armor: 2, range: 6.5, cd: 1.6, speed: 2.5, cost: { wood: 150, gold: 50 }, time: 26, naval: true, mil: true, ranged: true, bld: 0.6, val: 1.6, age: 1 },
   kapal:    { name: 'Kapal Angkut',   hp: 220, dmg: 0, armor: 1, speed: 2.3, cost: { wood: 140, food: 40 }, time: 24, naval: true, transport: true, cap: 8 },
   perahu:   { name: 'Perahu Nelayan', hp: 70, dmg: 0, armor: 0, speed: 2.4, cost: { wood: 50 }, time: 14, naval: true, fishing: true },
   rusa:     { name: 'Rusa',        hp: 25,  dmg: 0,  armor: 0, speed: 2.7 },
@@ -261,12 +262,26 @@ function hideIn(u, b) { u.hidden = true; u.inside = b.id; u.path = null; u.x = b
 function setTask(u, state, tgt) { u.state = state; u.tgt = tgt; u.path = null; u.pi = 0; }
 
 // ---------- Pergerakan ----------
+// Pencarian jalan yang buntu mahal (menjelajah sampai batas node), jadi:
+// - tujuan di daratan/badan air lain langsung ditolak;
+// - tujuan yang baru saja buntu diingat & tidak dicari ulang dulu (jeda berlipat 4 s → maks 30 s).
 function pathTo(u, goalFn, tx, ty, breach, maxNodes) {
-  if (S.pathBudget <= 0) { u.wait = 0.2; return 'wait'; }
-  const p = findPath(Math.floor(u.x), Math.floor(u.y), goalFn, tx, ty, u.f, breach, maxNodes || 5000, !!UT[u.type].naval);
-  if (!p) return 'fail';
-  u.path = p; u.pi = 0; u.breach = !!breach;
-  return 'ok';
+  const key = tx * 8192 + ty, naval = !!UT[u.type].naval;
+  if (u.pfKey === key && S.t < u.pfUntil) return 'fail';
+  if (!(S.region && inB(tx, ty) && unreachableArea(u, tx, ty, naval))) {
+    if (S.pathBudget <= 0) { u.wait = 0.2; return 'wait'; }
+    const p = findPath(Math.floor(u.x), Math.floor(u.y), goalFn, tx, ty, u.f, breach, maxNodes || 5000, naval);
+    if (p) { u.path = p; u.pi = 0; u.breach = !!breach; u.pfKey = -1; u.pfN = 0; return 'ok'; }
+  }
+  u.pfN = u.pfKey === key ? (u.pfN || 0) + 1 : 1;
+  u.pfKey = key; u.pfUntil = S.t + Math.min(30, 2 * 2 ** u.pfN);
+  return 'fail';
+}
+// tujuan jelas di daratan (unit darat) atau badan air (kapal) yang berbeda — tak mungkin dicapai
+function unreachableArea(u, tx, ty, naval) {
+  const ux = clamp(Math.floor(u.x), 0, S.w - 1), uy = clamp(Math.floor(u.y), 0, S.h - 1), ti = tI(tx, ty);
+  const arr = naval ? S.wregion : S.region, mine = arr[tI(ux, uy)], there = arr[ti];
+  return mine >= 0 && there >= 0 && mine !== there;
 }
 // 0 bergerak, 1 tiba, 2 perlu cari jalan baru, 3 terhalang bangunan musuh (u.blockB)
 function stepMove(u, dt) {
@@ -334,8 +349,10 @@ function attack(u, t) {
 }
 function nearestHostile(u, r, milFirst) {
   let best = null, bs = Infinity;
+  const reachShips = UT[u.type].ranged || UT[u.type].naval;
   forUnitsNear(u.x, u.y, r, o => {
     if (!hostile(u.f, o.f) || o.hidden) return;
+    if (UT[o.type].naval && !reachShips) return; // kapal tak terjangkau serangan jarak dekat
     let s = dist2(o.x, o.y, u.x, u.y);
     if (milFirst && UT[o.type].mil) s *= 0.5;
     if (s < bs) { bs = s; best = o; }
@@ -724,6 +741,57 @@ function nearestDock(f, x, y, wr) {
 function updateBoat(u, f, dt) {
   if (UT[u.type].fishing) updateFishingBoat(u, f, dt);
   else if (UT[u.type].transport) updateTransport(u, f, dt);
+  else if (UT[u.type].mil) updateWarship(u, f, dt);
+}
+// ---------- Kapal perang ----------
+function warshipTarget(u) {
+  const U = UT[u.type];
+  let best = null, bs = Infinity;
+  forUnitsNear(u.x, u.y, 10, o => {
+    if (!hostile(u.f, o.f) || o.hidden) return;
+    const d = dist2(o.x, o.y, u.x, u.y), naval = UT[o.type].naval;
+    if (!naval && d > (U.range + 0.5) ** 2) return; // unit darat: hanya yang terjangkau dari air
+    const s = d * (naval ? (UT[o.type].mil ? 0.4 : 0.7) : 1);
+    if (s < bs) { bs = s; best = o; }
+  });
+  return best || nearestHostileBld(u, U.range + 0.5); // bangunan musuh di tepi pantai
+}
+function updateWarship(u, f, dt) {
+  const U = UT[u.type];
+  if (u.hp < u.maxhp * 0.3 && u.state !== 'repair') setTask(u, 'repair', null);
+  if (u.state === 'repair') { // pulang ke dermaga untuk diperbaiki
+    const r = parkAtDock(u, f, dt);
+    if (r === 'here' || r === 'none') { u.hp = Math.min(u.maxhp, u.hp + dt * 5); if (u.hp >= u.maxhp * 0.9) u.state = 'idle'; }
+    return;
+  }
+  if (u.thinkT <= 0) {
+    u.thinkT = 0.5;
+    const t = warshipTarget(u);
+    if (t) { if (u.tgt !== t) { u.tgt = t; u.path = null; } u.state = 'engage'; }
+    else if (u.state === 'engage') { u.state = 'idle'; u.tgt = null; u.path = null; }
+  }
+  if (u.state === 'engage') {
+    const t = u.tgt;
+    if (!t || t.dead || (t.kind === 'unit' && (t.hidden || !S.byId.has(t.id)))) { u.state = 'idle'; u.tgt = null; return; }
+    if (distToTarget(u, t) <= U.range + (t.kind === 'bld' ? 0.6 : 0)) { u.path = null; u.moving = false; attack(u, t); return; }
+    if (!u.path || u.repathT <= 0) {
+      u.repathT = 1.5;
+      const [tx, ty] = tgtPos(t), R2 = (U.range - 0.8) ** 2;
+      if (pathTo(u, i => dist2((i % S.w) + 0.5, ((i / S.w) | 0) + 0.5, tx, ty) <= R2, Math.floor(tx), Math.floor(ty), false, 5000) === 'fail') { u.state = 'idle'; u.tgt = null; u.wait = 2; return; }
+    }
+    if (stepMove(u, dt) >= 1) u.path = null;
+    return;
+  }
+  // tanpa sasaran: kawal kapal angkut penyerbu, atau berpatroli di perairan dermaga
+  const esc = f.campaign && f.campaign.naval ? S.byId.get(f.campaign.ship) : null;
+  if (esc && !esc.dead && boatWr(esc) === boatWr(u)) {
+    if (distf(u.x, u.y, esc.x, esc.y) > 4 && (!u.path || u.repathT <= 0)) { u.repathT = 2; pathTo(u, goalNear(Math.floor(esc.x), Math.floor(esc.y), 2), Math.floor(esc.x), Math.floor(esc.y), false, 6000); }
+  } else if (!u.path && u.wait <= 0) {
+    const dock = nearestDock(f, u.x, u.y, boatWr(u)), dw = dock && dockWater(dock, boatWr(u));
+    u.wait = rnd(6, 12);
+    if (dw) { const p = findFreeWater(dw[0] + rnd(-8, 8), dw[1] + rnd(-8, 8)); pathTo(u, goalNear(Math.floor(p[0]), Math.floor(p[1]), 1), Math.floor(p[0]), Math.floor(p[1]), false, 3000); }
+  }
+  if (u.path && stepMove(u, dt) !== 0) u.path = null;
 }
 // ---------- Kapal angkut ----------
 function boardShip(u, ship) {
@@ -765,9 +833,13 @@ function updateTransport(u, f, dt) {
   u.state = M.state;
   M.t = (M.t || 0) + dt;
   if (M.state === 'load') {
-    const dock = S.byId.get(M.dock);
-    if (!dock || dock.dead) { abortMission(u, f); return; }
-    if (!M.ready) { if (sailTo(u, dt, goalAdj(dock.x, dock.y, dock.w, dock.h, false), dock.x, dock.y) === 'here') M.ready = true; return; }
+    let goal, gx, gy;
+    if (M.dock != null) {
+      const dock = S.byId.get(M.dock);
+      if (!dock || dock.dead) { abortMission(u, f); return; }
+      goal = goalAdj(dock.x, dock.y, dock.w, dock.h, false); gx = dock.x; gy = dock.y;
+    } else { goal = goalNear(M.pickup[0], M.pickup[1], 1); gx = M.pickup[0]; gy = M.pickup[1]; } // jemput di pantai
+    if (!M.ready) { const r = sailTo(u, dt, goal, gx, gy); if (r === 'here') M.ready = true; else if (r === 'fail') abortMission(u, f); return; }
     u.moving = false;
     const live = M.units.filter(id => { const p = S.byId.get(id); return p && !p.dead; });
     M.units = live;
@@ -825,6 +897,12 @@ function abortMission(u, f) {
 }
 function updateFishingBoat(u, f, dt) {
   const wr = boatWr(u);
+  if (u.thinkT <= 0) {
+    u.thinkT = 1;
+    let danger = false;
+    forUnitsNear(u.x, u.y, 7, o => { if (!danger && hostile(u.f, o.f) && UT[o.type].naval && UT[o.type].mil) danger = true; });
+    if (danger && u.state !== 'toDrop') { releaseTarget(u); setTask(u, 'toDrop', null); } // kabur ke dermaga
+  }
   switch (u.state) {
     case 'idle': {
       if (u.carry >= 1) { setTask(u, 'toDrop', null); return; }

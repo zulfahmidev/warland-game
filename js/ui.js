@@ -31,9 +31,10 @@ function taskText(u) {
     case 'toShip': return 'Menuju kapal untuk berlayar';
     case 'aboard': return 'Berlayar di kapal';
     case 'load': return `Menunggu penumpang di dermaga (${u.cargo.length} naik)`;
-    case 'sail': return u.mission && u.mission.kind === 'invade' ? 'Mengangkut pasukan menyerbu lewat laut' : 'Berlayar menuju pulau seberang';
+    case 'sail': return u.mission && u.mission.kind === 'invade' ? 'Mengangkut pasukan menyerbu lewat laut' : u.mission && u.mission.kind === 'evac' ? 'Membawa pulang pasukan' : 'Berlayar menuju pulau seberang';
     case 'unload': return 'Menurunkan penumpang';
     case 'return': return 'Pulang ke dermaga';
+    case 'repair': return 'Kembali ke dermaga untuk diperbaiki';
     case 'wander': return u.type === 'anak' ? 'Bermain di sekitar desa' : 'Berjalan-jalan';
     case 'toRes': return t && t.res ? `Menuju ${RES_DEF[t.res].name.toLowerCase()}` : 'Mencari sumber daya';
     case 'harvest': return t ? ({ pohon: 'Menebang pohon', batu: 'Menambang batu', emas: 'Menambang emas', semak: 'Memetik buah beri', ikan: 'Memancing ikan', bangkai: 'Mengolah hasil buruan', kawanan: 'Menjala kawanan ikan', mutiara: 'Menyelam mencari mutiara' })[t.res] || 'Mengumpulkan' : 'Mengumpulkan';

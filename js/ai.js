@@ -400,12 +400,60 @@ function planFleet(f, m) {
   if (!m.docks.length) return;
   const fishers = m.boats.filter(u => UT[u.type].fishing).length;
   const queued = m.docks.reduce((s, b) => s + b.queue.filter(q => q.type === 'perahu').length, 0);
-  if (fishers + queued >= Math.min(6, 1 + Math.floor(m.pop / 10))) return;
+  if (fishers + queued >= Math.min(6, 1 + Math.floor(m.pop / 10))) { const d = m.docks.find(b => b.queue.length < 2); if (d) planWarships(f, m, d); return; }
   const dock = m.docks.find(b => b.queue.length < 2);
   if (!dock) return;
+  planWarships(f, m, dock);
   const cost = UT.perahu.cost;
   if (canAfford(f, cost, 30)) { pay(f, cost); dock.queue.push({ type: 'perahu', t: UT.perahu.time }); }
   else addWant(f, cost);
+}
+
+// kapal perang: saat berperang (atau suku defensif berzaman batu) — dari dermaga yang antreannya longgar
+function planWarships(f, m, dock) {
+  if (f.age < 1) return;
+  const war = anyWar(f);
+  const want = war ? Math.min(4, 1 + Math.floor(m.pop / 25)) : f.pers.def > 0.7 ? 1 : 0;
+  const have = m.boats.filter(u => u.type === 'kapalperang').length + m.docks.reduce((s, b) => s + b.queue.filter(q => q.type === 'kapalperang').length, 0);
+  if (have >= want || dock.queue.length >= 2) return;
+  const cost = UT.kapalperang.cost;
+  if (canAfford(f, cost, 50)) { pay(f, cost); dock.queue.push({ type: 'kapalperang', t: UT.kapalperang.time }); }
+  else addWant(f, cost);
+}
+// rencana penyerbuan laut ke daratan tR: dermaga + kapal angkut kosong + titik pendaratan terdekat ke sasaran
+function navalPlan(f, m, tR, tb) {
+  let best = null;
+  for (const dock of m.docks) {
+    const dw = dockWater(dock);
+    if (!dw) continue;
+    const wr = S.wregion[tI(Math.floor(dw[0]), Math.floor(dw[1]))];
+    let land = null, water = null, bd = Infinity;
+    for (let i = 0; i < S.w * S.h; i++) {
+      if (S.region[i] !== tR || !TER_COST[S.terrain[i]] || S.block[i] >= 0) continue;
+      const x = i % S.w, y = (i / S.w) | 0, dd = dist2(x, y, tb.x, tb.y);
+      if (dd >= bd) continue;
+      for (let d = 0; d < 4; d++) {
+        const xx = x + DX8[d], yy = y + DY8[d];
+        if (!inB(xx, yy)) continue;
+        const j = tI(xx, yy);
+        if (S.wregion[j] === wr && waterCost(j)) { bd = dd; land = [x, y]; water = [xx, yy]; break; }
+      }
+    }
+    if (!land) continue;
+    const ship = m.boats.find(u => UT[u.type].transport && !u.mission && !u.cargo.length && boatWr(u) === wr);
+    if (ship) return { dock, ship, land, water };
+    if (!best) best = { dock, ship: null, land, water };
+  }
+  return best;
+}
+function invasionLanded(f, ship, M, ids) {
+  const c = f.campaign;
+  if (!c || c.ship !== ship.id) return;
+  c.state = 'march'; c.t = 0; c.landed = true;
+  const us = ids.map(id => S.byId.get(id)).filter(u => u && !u.dead);
+  for (const u of us) { u.squad = true; u.state = 'march'; u.path = null; }
+  c.start = unitsStrength(us);
+  chron(`⚓ ${f.name} mendaratkan pasukan di pantai ${S.factions[c.g].name}!`, M.land[0], M.land[1], f.id);
 }
 
 // ---------- Koloni lewat laut ----------
@@ -552,6 +600,24 @@ function updateCampaign(f, m) {
     let tb = null, bd = Infinity;
     for (const b of S.buildings) if (b.f === g.id) { const d = distf(b.x, b.y, f.home.x, f.home.y) - (b.type === 'balai' ? 12 : 0) + (BT[b.type].wall ? 6 : 0); if (d < bd) { bd = d; tb = b; } }
     if (!tb) return;
+    const tR = regionAt(tb.x, tb.y);
+    if (tR !== homeR && tR >= 0) { // sasaran di seberang laut
+      const plan = navalPlan(f, m, tR, tb);
+      if (!plan) { f.campaignCD = S.t + 60; return; }
+      if (!plan.ship) {
+        if (!m.boats.some(u => UT[u.type].transport && !u.mission) && !plan.dock.queue.some(q => q.type === 'kapal')) {
+          const cost = UT.kapal.cost;
+          if (canAfford(f, cost, 40)) { pay(f, cost); plan.dock.queue.push({ type: 'kapal', t: UT.kapal.time }); } else addWant(f, cost);
+        }
+        f.campaignCD = S.t + 15; return;
+      }
+      const fleet = army.slice(0, UT.kapal.cap);
+      plan.ship.mission = { kind: 'invade', state: 'load', dock: plan.dock.id, units: fleet.map(u => u.id), water: plan.water, land: plan.land, region: tR, t: 0, ready: false };
+      f.campaign = { g: g.id, units: fleet.map(u => u.id), state: 'embark', naval: true, ship: plan.ship.id, rally: { x: plan.dock.x, y: plan.dock.y }, target: tb.id, t: 0, start: unitsStrength(fleet), center: null, land: plan.land, water: plan.water, region: tR };
+      for (const u of fleet) { releaseTarget(u); u.squad = true; u.ride = plan.ship.id; u.state = 'toShip'; u.path = null; u.tgt = null; }
+      chron(`⚓ ${f.name} memberangkatkan ${fleet.length} pasukan lewat laut untuk menyerbu ${g.name}!`, plan.dock.x, plan.dock.y, f.id);
+      return;
+    }
     const rx = lerp(f.home.x, tb.x, 0.35), ry = lerp(f.home.y, tb.y, 0.35);
     const rp = findFreeNear(rx, ry, f.id);
     f.campaign = { g: g.id, units: army.map(u => u.id), state: 'rally', rally: { x: rp[0], y: rp[1] }, target: tb.id, t: 0, start: unitsStrength(army), center: null };
@@ -567,6 +633,14 @@ function updateCampaign(f, m) {
   if (units.length) c.center = { x: units.reduce((s, u) => s + u.x, 0) / units.length, y: units.reduce((s, u) => s + u.y, 0) / units.length };
   const str = unitsStrength(units);
   if (!units.length) { endCampaign(f, `💀 Seluruh pasukan ${f.name} yang menyerang ${g.name} gugur.`); return; }
+  if (c.state === 'embark') { // pasukan sedang naik / di kapal
+    const sh = S.byId.get(c.ship);
+    if (!sh || sh.dead || !sh.mission || sh.mission.kind !== 'invade' || !f.war[c.g] || !g.alive || c.t > DAY * 3) {
+      if (sh && !sh.dead && sh.mission && sh.mission.kind === 'invade') abortMission(sh, f);
+      endCampaign(f, `🏳️ Penyerbuan laut ${f.name} ke ${g.name} batal.`);
+    }
+    return;
+  }
   if (!f.war[c.g] || !g.alive) { c.state = 'retreat'; }
   if (c.state === 'rally') {
     const arrived = units.filter(u => dist2(u.x, u.y, c.rally.x, c.rally.y) < 36).length;
@@ -586,14 +660,25 @@ function updateCampaign(f, m) {
     }
   }
   if (c.state === 'retreat') {
-    for (const u of units) if (u.state !== 'retreat') { u.state = 'retreat'; u.path = null; u.tgt = null; }
+    if (c.naval && c.landed && !c.evac) { // jemput pasukan yang masih di pulau musuh
+      const sh = S.byId.get(c.ship), dock = nearestDock(f, f.home.x, f.home.y, sh ? boatWr(sh) : -1);
+      const stranded = units.filter(u => !u.hidden && regionAt(u.x, u.y) === c.region);
+      if (sh && !sh.dead && dock && stranded.length && (!sh.mission || sh.mission.kind === 'return')) {
+        const dw = dockWater(dock, boatWr(sh)), door = doorTile(dock, f.id);
+        sh.mission = { kind: 'evac', state: 'load', pickup: c.water, units: stranded.map(u => u.id).slice(0, UT.kapal.cap), water: [Math.floor(dw[0]), Math.floor(dw[1])], land: [Math.floor(door[0]), Math.floor(door[1])], t: 0, ready: false };
+        for (const u of stranded.slice(0, UT.kapal.cap)) { u.ride = sh.id; u.path = null; }
+        c.evac = true;
+        chron(`⛵ Kapal ${f.name} kembali menjemput pasukan yang mundur.`, c.water[0], c.water[1], f.id);
+      }
+    }
+    for (const u of units) if (u.state !== 'retreat' && !u.ride && !u.hidden) { u.state = 'retreat'; u.path = null; u.tgt = null; }
     const home = units.filter(u => dist2(u.x, u.y, f.home.x, f.home.y) < 225).length;
     if (home >= units.length * 0.8 || c.t > DAY * 3.5) endCampaign(f);
   }
 }
 function endCampaign(f, msg) {
   if (msg) chron(msg, f.home.x, f.home.y, f.id);
-  if (f.campaign) for (const id of f.campaign.units) { const u = S.byId.get(id); if (u) { u.squad = false; if (u.state !== 'retreat') u.state = 'idle'; } }
+  if (f.campaign) for (const id of f.campaign.units) { const u = S.byId.get(id); if (u) { u.squad = false; if (u.state !== 'retreat' && u.state !== 'aboard' && u.state !== 'toShip') u.state = 'idle'; } }
   f.campaign = null;
   f.campaignCD = S.t + 45 + (1 - f.pers.agg) * 60;
 }
@@ -628,7 +713,7 @@ function diplomacy(f) {
     if (!g.alive || g.id === f.id) continue;
     const contact = (S.contact[f.id] && S.contact[f.id][g.id]) || 0;
     const homeD = distf(f.home.x, f.home.y, g.home.x, g.home.y);
-    if (!f.met[g.id]) { if (contact > 0 || homeD < 45) { f.met[g.id] = g.met[f.id] = true; chron(`👀 ${f.name} dan ${g.name} saling bertemu untuk pertama kali.`, (f.home.x + g.home.x) / 2, (f.home.y + g.home.y) / 2, f.id); } else continue; }
+    if (!f.met[g.id]) { if (contact > 0 || homeD < (S.mapType === 'benua' ? 45 : 85)) { f.met[g.id] = g.met[f.id] = true; chron(`👀 ${f.name} dan ${g.name} saling bertemu untuk pertama kali.`, (f.home.x + g.home.x) / 2, (f.home.y + g.home.y) / 2, f.id); } else continue; }
     let rel = f.relations[g.id] || 0;
     rel -= Math.min(contact, 40) * 0.02 * (0.5 + f.pers.agg);
     rel += f.war[g.id] ? -0.05 : 0.3 * (1.1 - f.pers.agg);
@@ -664,7 +749,7 @@ function diplomacy(f) {
 function modeText(f, m) {
   if (f.campaign) {
     const g = S.factions[f.campaign.g];
-    return { rally: `Mengumpulkan pasukan untuk menyerang ${g.name}`, march: `Menyerbu wilayah ${g.name}`, retreat: `Pasukan mundur dari ${g.name}` }[f.campaign.state];
+    return { embark: `Memberangkatkan pasukan lewat laut ke ${g.name}`, rally: `Mengumpulkan pasukan untuk menyerang ${g.name}`, march: `Menyerbu wilayah ${g.name}`, retreat: `Pasukan mundur dari ${g.name}` }[f.campaign.state];
   }
   if (f.alarm) return 'Bertahan dari serangan!';
   if (anyWar(f)) return 'Berperang — memperkuat pasukan';

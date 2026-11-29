@@ -33,3 +33,17 @@ assert.match(c.run('saveFileProblem(25.3 * 1024 * 1024)'), /25\.3 MB/, 'size sho
 assert.deepStrictEqual(P('clampCamPos(0, 0, 1, 800, 600, 1600, 1000, 300, 100)'), [100, 200]);
 assert.deepStrictEqual(P('clampCamPos(9999, 9999, 1, 800, 600, 1600, 1000, 300, 100)'), [1500, 800]);
 console.log('gui-logic OK');
+// pencarian jalan buntu tidak diulang terus-menerus (performa)
+{
+  const p = loadFiles(['util', 'world', 'sim', 'ai']);
+  p.run("createWorld({ factions: 2, w: 120, h: 84, villagers: 6, seed: 4, map: 'kepulauan' }); globalThis.U = S.units.find(u => u.f === 0 && u.type === 'warga');");
+  // tujuan di pulau lain: ditolak tanpa mencari
+  p.run("S.pathBudget = 1e9; globalThis.OT = S.factions[1].home; globalThis.calls = 0; const of = findPath; findPath = function () { calls++; return of.apply(this, arguments); };");
+  assert.strictEqual(p.run("pathTo(U, goalNear(Math.floor(OT.x), Math.floor(OT.y), 1), Math.floor(OT.x), Math.floor(OT.y), false, 8000)"), 'fail');
+  assert.strictEqual(p.run('calls'), 0, 'cross-island target rejected without searching');
+  // tujuan buntu di daratan sendiri: dicari sekali, lalu diingat
+  p.run("globalThis.BAD = i => false; globalThis.HX = Math.floor(U.x) + 2;");
+  p.run("pathTo(U, BAD, HX, Math.floor(U.y), false, 3000); pathTo(U, BAD, HX, Math.floor(U.y), false, 3000); pathTo(U, BAD, HX, Math.floor(U.y), false, 3000);");
+  assert.strictEqual(p.run('calls'), 1, 'repeated dead-end searches are remembered');
+}
+console.log('path-memory OK');
