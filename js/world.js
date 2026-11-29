@@ -296,7 +296,8 @@ function forUnitsNear(x, y, r, fn) {
   }
 }
 // sumber daya terdekat bertipe rtype
-function nearestRes(rtype, x, y, fid, maxR, avoidTerr, wr = -1) {
+// wr ≥ 0: kapal di badan air wr. rid ≥ 0: unit darat di daratan rid (hanya yang bisa dicapai jalan kaki)
+function nearestRes(rtype, x, y, fid, maxR, avoidTerr, wr = -1, rid = -1) {
   let best = null, bd = Infinity;
   const gx = (x / CELL) | 0, gy = (y / CELL) | 0, maxRing = Math.ceil(maxR / CELL);
   for (let ring = 0; ring <= maxRing; ring++) {
@@ -305,7 +306,7 @@ function nearestRes(rtype, x, y, fid, maxR, avoidTerr, wr = -1) {
       if (Math.max(Math.abs(xx - gx), Math.abs(yy - gy)) !== ring || xx < 0 || yy < 0 || xx >= S.gw || yy >= S.gh) continue;
       for (const r of S.rgrid[yy * S.gw + xx]) {
         if (r.rtype !== rtype || r.amt <= 0 || r.claims >= RES_DEF[r.res].claims) continue;
-        if (wr >= 0 ? !boatCanReach(r, wr) : RES_DEF[r.res].boat) continue; // kapal: sumber daya di air; warga: bukan sumber daya khusus kapal
+        if (wr >= 0 ? !boatCanReach(r, wr) : RES_DEF[r.res].boat || !landCanReach(r, rid)) continue; // kapal: di air; warga: bukan khusus kapal & satu daratan
         if (r.unreach[fid] && r.unreach[fid] > S.t) continue;
         let d = dist2(r.x + 0.5, r.y + 0.5, x, y);
         const own = S.territory[tI(r.x, r.y)];
@@ -321,6 +322,14 @@ function nearestRes(rtype, x, y, fid, maxR, avoidTerr, wr = -1) {
 function boatCanReach(r, wr) {
   if (S.terrain[tI(r.x, r.y)] > T_SHAL) return false;
   for (let d = 0; d < 8; d++) { const x = r.x + DX8[d], y = r.y + DY8[d]; if (inB(x, y)) { const j = tI(x, y); if (S.wregion[j] === wr && waterCost(j)) return true; } }
+  return false;
+}
+
+// sumber daya bisa dicapai jalan kaki dari daratan rid (berdiri di sebelahnya, atau di atasnya untuk hasil buruan)
+function landCanReach(r, rid) {
+  if (rid < 0 || !S.region) return true;
+  if (S.region[tI(r.x, r.y)] === rid) return true;
+  for (let d = 0; d < 8; d++) { const x = r.x + DX8[d], y = r.y + DY8[d]; if (inB(x, y) && S.region[tI(x, y)] === rid) return true; }
   return false;
 }
 

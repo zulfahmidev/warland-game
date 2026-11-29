@@ -199,6 +199,7 @@ function drawBoat(u) {
   ctx.drawImage(spr, -Math.floor(spr.width / 2), -spr.height);
   ctx.restore();
   if (u.carry > 0) { ctx.fillStyle = CARRY_COL[u.ctype] || '#fff'; ctx.fillRect(Math.round(cx - 1.5), Math.round(by - spr.height - 4), 3, 3); }
+  if (u.cargo && u.cargo.length && CAM.z > 0.9) { ctx.fillStyle = 'rgba(10,14,22,.8)'; ctx.fillRect(cx + 5, by - spr.height - 3, 9, 7); ctx.fillStyle = '#fff'; ctx.font = '6px system-ui'; ctx.fillText(String(u.cargo.length), cx + 7, by - spr.height + 3); }
   if (u.hp < u.maxhp && CAM.z > 1.1) bar(cx - 6, by - spr.height - 2, 12, u.hp / u.maxhp);
 }
 

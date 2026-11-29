@@ -27,7 +27,13 @@ const RES_NAME = { food: 'makanan', wood: 'kayu', stone: 'batu', gold: 'emas' };
 function taskText(u) {
   const t = u.tgt;
   switch (u.state) {
-    case 'idle': return UT[u.type].naval ? 'Berlabuh, mencari tangkapan' : 'Menunggu tugas';
+    case 'idle': return UT[u.type].transport ? 'Berlabuh di dermaga' : UT[u.type].naval ? 'Berlabuh, mencari tangkapan' : 'Menunggu tugas';
+    case 'toShip': return 'Menuju kapal untuk berlayar';
+    case 'aboard': return 'Berlayar di kapal';
+    case 'load': return `Menunggu penumpang di dermaga (${u.cargo.length} naik)`;
+    case 'sail': return u.mission && u.mission.kind === 'invade' ? 'Mengangkut pasukan menyerbu lewat laut' : 'Berlayar menuju pulau seberang';
+    case 'unload': return 'Menurunkan penumpang';
+    case 'return': return 'Pulang ke dermaga';
     case 'wander': return u.type === 'anak' ? 'Bermain di sekitar desa' : 'Berjalan-jalan';
     case 'toRes': return t && t.res ? `Menuju ${RES_DEF[t.res].name.toLowerCase()}` : 'Mencari sumber daya';
     case 'harvest': return t ? ({ pohon: 'Menebang pohon', batu: 'Menambang batu', emas: 'Menambang emas', semak: 'Memetik buah beri', ikan: 'Memancing ikan', bangkai: 'Mengolah hasil buruan', kawanan: 'Menjala kawanan ikan', mutiara: 'Menyelam mencari mutiara' })[t.res] || 'Mengumpulkan' : 'Mengumpulkan';
@@ -451,7 +457,8 @@ function frame(now) {
       const s = VIEW.sel;
       const [ix, iy] = s.kind === 'unit' ? interpPos(s.px, s.py, s.x, s.y, VIEW.alpha) : [s.x, s.y];
       let tx = ix * TS, ty = iy * TS;
-      if (s.kind === 'unit' && s.hidden && s.inside) { const b = S.byId.get(s.inside); if (b) { tx = (b.x + b.w / 2) * TS; ty = (b.y + b.h / 2) * TS; } }
+      if (s.kind === 'unit' && s.hidden && s.aboard) { const sh = S.byId.get(s.aboard); if (sh) { tx = sh.x * TS; ty = sh.y * TS; } }
+      else if (s.kind === 'unit' && s.hidden && s.inside) { const b = S.byId.get(s.inside); if (b) { tx = (b.x + b.w / 2) * TS; ty = (b.y + b.h / 2) * TS; } }
       CAM.x += (tx - CAM.x) * Math.min(1, rdt * 6); CAM.y += (ty - CAM.y) * Math.min(1, rdt * 6);
     }
     clampCam();

@@ -26,6 +26,7 @@ const UT = {
   pemanah:  { name: 'Pemanah',     hp: 60,  dmg: 7,  armor: 0, range: 6.5, cd: 1.6, speed: 2.3, cost: { food: 45, wood: 45, gold: 10 }, time: 16, mil: true, ranged: true, bld: 0.25, val: 0.9 },
   ksatria:  { name: 'Ksatria',     hp: 160, dmg: 14, armor: 3, range: 1.3, cd: 1.1, speed: 3.6, cost: { food: 90, gold: 70 }, time: 24, mil: true, age: 1, bld: 0.5, val: 1.8 },
   kepala:   { name: 'Kepala Suku', hp: 200, dmg: 13, armor: 3, range: 1.2, cd: 1.0, speed: 2.2, mil: true, leader: true, bld: 0.6, val: 1.5 },
+  kapal:    { name: 'Kapal Angkut',   hp: 220, dmg: 0, armor: 1, speed: 2.3, cost: { wood: 140, food: 40 }, time: 24, naval: true, transport: true, cap: 8 },
   perahu:   { name: 'Perahu Nelayan', hp: 70, dmg: 0, armor: 0, speed: 2.4, cost: { wood: 50 }, time: 14, naval: true, fishing: true },
   rusa:     { name: 'Rusa',        hp: 25,  dmg: 0,  armor: 0, speed: 2.7 },
 };
@@ -86,6 +87,7 @@ function makeUnit(fid, type, x, y, id, t) {
     carry: 0, ctype: null, job: null, hunger: rnd(65, 100), born: t, female, v: rndi(0, 15) + (female ? 16 : 0),
     name: type === 'rusa' ? '' : female ? pick(NAMES_F) : pick(NAMES_M), cd: 0, face: 1, moving: false, anim: rnd(0, 10), kills: 0, wait: 0,
     home: null, hidden: false, inside: null, thinkT: rnd(0, 0.5), squad: false, atk: 0, workT: 0, post: null, lastHit: -99, stuckT: 0, gender: female,
+    aboard: null, ride: null, cargo: [], mission: null, pin: null,
   };
 }
 
@@ -186,12 +188,19 @@ function doorTile(b, fid) {
   cand.sort((a, c) => a[2] - c[2]);
   return [cand[0][0] + 0.5, cand[0][1] + 0.5];
 }
-function nearestBld(f, x, y, pred) {
+// rid ≥ 0: hanya bangunan di daratan yang sama (bisa dicapai jalan kaki)
+function bldReachable(b, rid) {
+  if (rid < 0 || !S.region) return true;
+  if (!BT[b.type].bridge) return S.region[tI(b.x, b.y)] === rid;
+  for (let d = 0; d < 4; d++) { const x = b.x + DX8[d], y = b.y + DY8[d]; if (inB(x, y) && S.region[tI(x, y)] === rid) return true; }
+  return false;
+}
+function nearestBld(f, x, y, pred, rid = -1) {
   let best = null, bd = Infinity;
-  for (const b of S.buildings) if (b.f === f.id && pred(b)) { const d = dist2(b.x + b.w / 2, b.y + b.h / 2, x, y); if (d < bd) { bd = d; best = b; } }
+  for (const b of S.buildings) if (b.f === f.id && pred(b) && bldReachable(b, rid)) { const d = dist2(b.x + b.w / 2, b.y + b.h / 2, x, y); if (d < bd) { bd = d; best = b; } }
   return best;
 }
-const nearestDrop = (f, x, y) => nearestBld(f, x, y, b => b.done && BT[b.type].drop);
+const nearestDrop = (f, x, y, rid = -1) => nearestBld(f, x, y, b => b.done && BT[b.type].drop, rid);
 
 // ---------- Unit ----------
 function spawnUnit(f, type, x, y) {
@@ -220,6 +229,11 @@ function killUnit(u, killer) {
   u.dead = true; u.hp = 0;
   releaseTarget(u);
   S.byId.delete(u.id);
+  if (u.cargo && u.cargo.length) { // kapal tenggelam bersama penumpangnya
+    const n = u.cargo.length, ids = u.cargo; u.cargo = [];
+    for (const id of ids) { const p = S.byId.get(id); if (p && p.aboard === u.id) killUnit(p, killer); }
+    if (u.f >= 0) chron(`🌊 Kapal ${S.factions[u.f].name} tenggelam bersama ${n} penumpang!`, u.x, u.y, u.f);
+  }
   if (u.f >= 0) {
     const f = S.factions[u.f];
     f.stats.died++;
@@ -371,11 +385,11 @@ function updateVillager(u, f, dt) {
     if (!['flee', 'hide', 'fight'].includes(u.state)) {
       const e = nearestHostile(u, 6);
       if (e) {
-        const shelter = nearestBld(f, u.x, u.y, b => b.done && BT[b.type].shelter);
+        const shelter = nearestBld(f, u.x, u.y, b => b.done && BT[b.type].shelter, regionAt(u.x, u.y));
         const allies = countNear(u, 6, o => o.f === u.f && UT[o.type].mil);
         if (u.type === 'warga' && (!shelter || allies >= 2 || distf(u.x, u.y, e.x, e.y) < 1.5) && chance(0.6)) { releaseTarget(u); setTask(u, 'fight', e); }
         else { releaseTarget(u); setTask(u, 'flee', shelter); }
-      } else if (f.alarm && dist2(u.x, u.y, f.alarm.x, f.alarm.y) < 100 && u.state !== 'sleep') { releaseTarget(u); setTask(u, 'flee', nearestBld(f, u.x, u.y, b => b.done && BT[b.type].shelter)); }
+      } else if (f.alarm && dist2(u.x, u.y, f.alarm.x, f.alarm.y) < 100 && u.state !== 'sleep') { releaseTarget(u); setTask(u, 'flee', nearestBld(f, u.x, u.y, b => b.done && BT[b.type].shelter, regionAt(u.x, u.y))); }
     }
     if (isNight() && !['sleep', 'toSleep', 'flee', 'hide', 'fight'].includes(u.state) && (u.state !== 'toDrop' || !u.carry)) { releaseTarget(u); setTask(u, 'toSleep', null); }
     else if (u.hunger < 30 && S.t > (u.noFoodT || 0) && !['toEat', 'sleep', 'toSleep', 'flee', 'hide', 'fight'].includes(u.state) && f.res.food >= 8) { if (u.state !== 'toDrop') { releaseTarget(u); setTask(u, 'toEat', null); } }
@@ -424,7 +438,7 @@ function updateVillager(u, f, dt) {
     }
     case 'toDrop': {
       if (!u.dropB || u.dropB.dead) {
-        u.dropB = nearestDrop(f, u.x, u.y);
+        u.dropB = nearestDrop(f, u.x, u.y, regionAt(u.x, u.y));
         if (!u.dropB) { // tanpa balai/gudang: simpan di perkemahan
           if (!f.camp) f.camp = { x: u.x, y: u.y };
           if (dist2(u.x, u.y, f.camp.x, f.camp.y) > 6) { if (!u.path) { const r = pathTo(u, goalNear(Math.floor(f.camp.x), Math.floor(f.camp.y), 1), Math.floor(f.camp.x), Math.floor(f.camp.y)); if (r === 'fail') f.camp = { x: u.x, y: u.y }; } if (stepMove(u, dt) !== 2) return; u.path = null; return; }
@@ -518,7 +532,7 @@ function updateVillager(u, f, dt) {
       return;
     }
     case 'toEat': {
-      const b = u.dropB && !u.dropB.dead ? u.dropB : (u.dropB = nearestDrop(f, u.x, u.y));
+      const b = u.dropB && !u.dropB.dead ? u.dropB : (u.dropB = nearestDrop(f, u.x, u.y, regionAt(u.x, u.y)));
       if (!b) { eat(u, f); return; }
       if (!u.path) { if (u.wait > 0) return; const r = pathTo(u, goalAdj(b.x, b.y, b.w, b.h, false), b.x + 1, b.y + 1, false, 6000); if (r === 'fail') { eat(u, f); } return; }
       const m = stepMove(u, dt);
@@ -528,7 +542,7 @@ function updateVillager(u, f, dt) {
     case 'toSleep': {
       if (!isNight()) { u.state = 'idle'; return; }
       let b = u.home ? S.byId.get(u.home) : null;
-      if (!b || b.dead || !b.done) b = nearestBld(f, u.x, u.y, x => x.done && (x.type === 'balai' || x.type === 'rumah'));
+      if (!b || b.dead || !b.done) b = nearestBld(f, u.x, u.y, x => x.done && (x.type === 'balai' || x.type === 'rumah'), regionAt(u.x, u.y));
       if (!b) { u.state = 'sleep'; u.moving = false; return; } // tidur di luar
       if (distToTarget(u, b) < 1.3) { hideIn(u, b); u.state = 'sleep'; return; }
       if (!u.path) { if (u.wait > 0) return; const r = pathTo(u, goalAdj(b.x, b.y, b.w, b.h, false), b.x, b.y, false, 6000); if (r === 'fail') { u.state = 'sleep'; } return; }
@@ -561,7 +575,7 @@ function updateVillager(u, f, dt) {
       let t = u.tgt;
       if (!t || t.dead || t.hidden || distf(u.x, u.y, t.x, t.y) > 10) { t = nearestHostile(u, 6); u.tgt = t; }
       if (!t) { u.state = 'idle'; return; }
-      if (u.hp < u.maxhp * 0.35) { setTask(u, 'flee', nearestBld(f, u.x, u.y, b => b.done && BT[b.type].shelter)); return; }
+      if (u.hp < u.maxhp * 0.35) { setTask(u, 'flee', nearestBld(f, u.x, u.y, b => b.done && BT[b.type].shelter, regionAt(u.x, u.y))); return; }
       if (!engage(u, t, dt)) { u.state = 'idle'; u.tgt = null; }
       return;
     }
@@ -616,7 +630,7 @@ function updateSoldier(u, f, dt) {
       if (!engage(u, u.tgt, dt)) { u.tgt = null; u.state = c ? (c.state === 'retreat' ? 'retreat' : c.state) : 'idle'; u.path = null; }
       return;
     case 'retreat': {
-      const home = nearestBld(f, u.x, u.y, b => b.done && (b.type === 'balai' || b.type === 'benteng' || b.type === 'barak')) || null;
+      const home = nearestBld(f, u.x, u.y, b => b.done && (b.type === 'balai' || b.type === 'benteng' || b.type === 'barak'), regionAt(u.x, u.y)) || null;
       const hx = home ? home.x + 1 : f.home.x, hy = home ? home.y + 1 : f.home.y;
       if (dist2(u.x, u.y, hx, hy) < 16) {
         u.moving = false; u.hp = Math.min(u.maxhp, u.hp + dt * 4);
@@ -661,7 +675,8 @@ function updateSoldier(u, f, dt) {
     case 'idle': case 'guard': {
       if (c) { u.state = c.state === 'retreat' ? 'retreat' : c.state; u.path = null; return; }
       if (f.alarm && u.type !== 'kepala' && dist2(u.x, u.y, f.alarm.x, f.alarm.y) < 900 && dist2(u.x, u.y, f.alarm.x, f.alarm.y) > 9) { setTask(u, 'defend', null); return; }
-      const post = f.posts.length ? f.posts[u.id % f.posts.length] : [f.home.x, f.home.y + 3];
+      const rid = regionAt(u.x, u.y), posts = f.posts.filter(p => regionAt(p[0], p[1]) === rid);
+      const post = posts.length ? posts[u.id % posts.length] : regionAt(f.home.x, f.home.y) === rid ? [f.home.x, f.home.y + 3] : [u.x, u.y];
       const px = Math.floor(post[0]), py = Math.floor(post[1]);
       if (dist2(u.x, u.y, px + 0.5, py + 0.5) < 3) { u.state = 'guard'; u.moving = false; if (chance(dt * 0.05)) { u.path = null; u.state = 'patrol'; } return; }
       if (!u.path) { if (u.wait > 0) return; if (pathTo(u, goalNear(px, py, 1), px, py, false, 6000) === 'fail') { u.wait = 3; } return; }
@@ -708,6 +723,105 @@ function nearestDock(f, x, y, wr) {
 }
 function updateBoat(u, f, dt) {
   if (UT[u.type].fishing) updateFishingBoat(u, f, dt);
+  else if (UT[u.type].transport) updateTransport(u, f, dt);
+}
+// ---------- Kapal angkut ----------
+function boardShip(u, ship) {
+  releaseTarget(u);
+  u.hidden = true; u.aboard = ship.id; u.ride = null; u.state = 'aboard'; u.path = null; u.tgt = null; u.moving = false;
+  u.x = ship.x; u.y = ship.y;
+  if (!ship.cargo.includes(u.id)) ship.cargo.push(u.id);
+}
+function disembark(ship, lx, ly) {
+  for (const id of ship.cargo) {
+    const p = S.byId.get(id);
+    if (!p || p.dead || p.aboard !== ship.id) continue;
+    const t = findFreeNear(lx, ly, p.f);
+    p.hidden = false; p.aboard = null; p.ride = null; p.state = 'idle'; p.path = null; p.squad = false;
+    p.x = t[0] + rnd(-0.2, 0.2); p.y = t[1] + rnd(-0.2, 0.2); p.px = undefined;
+  }
+  ship.cargo = [];
+}
+// penumpang berjalan ke tepi dekat kapal yang sedang menunggu, lalu naik
+function rideShip(u, f, dt) {
+  const ship = S.byId.get(u.ride), M = ship && ship.mission;
+  if (!ship || ship.dead || !M || M.state !== 'load' || !M.units.includes(u.id)) { u.ride = null; if (u.state === 'toShip') u.state = 'idle'; return false; }
+  if (u.state !== 'toShip') { releaseTarget(u); setTask(u, 'toShip', null); }
+  if (M.ready && distf(u.x, u.y, ship.x, ship.y) < 2.9) { boardShip(u, ship); return true; }
+  if (!u.path || u.repathT <= 0) {
+    if (u.wait > 0) return true;
+    u.repathT = 4;
+    const sx = Math.floor(ship.x), sy = Math.floor(ship.y);
+    if (pathTo(u, goalNear(sx, sy, 2), sx, sy, false, 6000) === 'fail') u.wait = 2;
+    return true;
+  }
+  if (stepMove(u, dt) !== 0) u.path = null;
+  return true;
+}
+// misi: load (menjemput di dermaga) → sail → unload → return (pulang ke dermaga)
+function updateTransport(u, f, dt) {
+  const M = u.mission;
+  if (!M) { u.state = 'idle'; return parkAtDock(u, f, dt); }
+  u.state = M.state;
+  M.t = (M.t || 0) + dt;
+  if (M.state === 'load') {
+    const dock = S.byId.get(M.dock);
+    if (!dock || dock.dead) { abortMission(u, f); return; }
+    if (!M.ready) { if (sailTo(u, dt, goalAdj(dock.x, dock.y, dock.w, dock.h, false), dock.x, dock.y) === 'here') M.ready = true; return; }
+    u.moving = false;
+    const live = M.units.filter(id => { const p = S.byId.get(id); return p && !p.dead; });
+    M.units = live;
+    const aboard = u.cargo.length;
+    if (!live.length) { abortMission(u, f); return; }
+    if (aboard >= live.length || (aboard > 0 && M.t > 90)) { M.state = 'sail'; M.t = 0; u.path = null; for (const id of live) { const p = S.byId.get(id); if (p && p.aboard !== u.id) p.ride = null; } }
+    else if (M.t > 150) abortMission(u, f);
+    return;
+  }
+  if (M.state === 'sail') {
+    const r = sailTo(u, dt, goalNear(M.water[0], M.water[1], 1), M.water[0], M.water[1]);
+    if (r === 'here') { M.state = 'unload'; M.t = 0; }
+    else if (r === 'fail' || M.t > DAY * 2) abortMission(u, f);
+    return;
+  }
+  if (M.state === 'unload') {
+    const ids = u.cargo.slice();
+    disembark(u, M.land[0] + 0.5, M.land[1] + 0.5);
+    if (typeof onShipLanded === 'function') onShipLanded(f, u, M, ids);
+    u.mission = { state: 'return', t: 0, kind: 'return' }; u.path = null;
+    return;
+  }
+  if (M.state === 'return') { if (parkAtDock(u, f, dt) === 'here' || M.t > DAY * 2) u.mission = null; }
+}
+// berlayar ke tujuan; 'here' bila sudah tiba
+function sailTo(u, dt, goal, tx, ty) {
+  if (goal(tI(clamp(Math.floor(u.x), 0, S.w - 1), clamp(Math.floor(u.y), 0, S.h - 1)))) { u.moving = false; u.path = null; return 'here'; }
+  if (!u.path) {
+    if (u.wait > 0) return 'wait';
+    const r = pathTo(u, goal, Math.floor(tx), Math.floor(ty), false, 16000);
+    if (r === 'fail') { u.wait = 3; u.failN = (u.failN || 0) + 1; return u.failN > 4 ? 'fail' : 'wait'; }
+    u.failN = 0;
+    return 'go';
+  }
+  const m = stepMove(u, dt);
+  if (m === 1) { u.path = null; return 'here'; }
+  if (m === 2) u.path = null;
+  return 'go';
+}
+function parkAtDock(u, f, dt) {
+  const dock = nearestDock(f, u.x, u.y, boatWr(u));
+  if (!dock) { u.moving = false; return 'none'; }
+  return sailTo(u, dt, goalAdj(dock.x, dock.y, dock.w, dock.h, false), dock.x, dock.y);
+}
+function abortMission(u, f) {
+  const M = u.mission;
+  if (M && M.units) for (const id of M.units) { const p = S.byId.get(id); if (p && p.ride === u.id) p.ride = null; }
+  if (u.cargo.length) { // turunkan penumpang di dermaga terdekat
+    const dock = nearestDock(f, u.x, u.y, boatWr(u)), d = dock ? doorTile(dock, f.id) : findFreeNear(u.x, u.y, f.id);
+    disembark(u, d[0], d[1]);
+  }
+  if (M && M.paid) for (const k in M.paid) f.res[k] += M.paid[k];
+  if (M && typeof onShipAborted === 'function') onShipAborted(f, u, M);
+  u.mission = { state: 'return', t: 0, kind: 'return' }; u.path = null;
 }
 function updateFishingBoat(u, f, dt) {
   const wr = boatWr(u);
@@ -798,6 +912,12 @@ function updateUnit(u, dt) {
     u.type = 'warga'; u.maxhp = UT.warga.hp; u.hp = Math.min(u.maxhp, u.hp + 25);
     if (u.v >= 16) u.v = u.v; // tetap
   }
+  if (u.hidden && u.state === 'aboard') {
+    const sh = S.byId.get(u.aboard);
+    if (!sh || sh.dead) { killUnit(u, null); return; }
+    u.x = sh.x; u.y = sh.y;
+    return;
+  }
   if (u.hidden) {
     if (u.state === 'sleep' && !isNight()) { unhide(u, S.byId.get(u.inside)); return; }
     if (u.state === 'hide' && (!f.alarm || S.t - f.alarm.t > 6)) { unhide(u, S.byId.get(u.inside)); return; }
@@ -807,6 +927,7 @@ function updateUnit(u, dt) {
   }
   u.stuckT -= dt;
   if (u.stuckT <= 0) { u.stuckT = 1; unstick(u); }
+  if (u.ride && rideShip(u, f, dt)) return;
   if (UT[u.type].mil) updateSoldier(u, f, dt);
   else updateVillager(u, f, dt);
 }

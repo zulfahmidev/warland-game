@@ -37,6 +37,7 @@ function factionThink(f) {
   planBridges(f, m);
   planMilitary(f, m);
   planFleet(f, m);
+  planColony(f, m);
   ageUp(f, m);
   if (!f.homeT || S.t > f.homeT) { f.homeT = S.t + 5; assignHomes(f, m); }
   updateCampaign(f, m);
@@ -96,7 +97,7 @@ function allocateJobs(f, m) {
   for (let s = 0; s < 3; s++) {
     const from = surplus(), to = deficit();
     if (!from || !to) break;
-    const u = V.find(x => x.job === from && !x.carry && !BUSY.includes(x.state));
+    const u = V.find(x => x.job === from && !x.carry && !BUSY.includes(x.state) && !x.pin && !x.ride && !x.hidden);
     if (!u) break;
     releaseTarget(u);
     u.job = to; u.state = 'idle'; u.tgt = null; u.path = null;
@@ -109,7 +110,7 @@ function pickSite(f, u) {
   let best = null, bs = Infinity;
   const m = f.m || factionMetrics(f);
   for (const b of m.sites.concat(m.repairs)) {
-    if (b.dead || (b.unreach && b.unreach > S.t)) continue;
+    if (b.dead || (b.unreach && b.unreach > S.t) || !bldReachable(b, regionAt(u.x, u.y))) continue;
     const lim = minorSite(b.type) ? 1 : 3;
     if ((counts.get(b.id) || 0) >= lim) continue;
     const s = distf(u.x, u.y, b.x, b.y) + (b.done ? 8 : 0) + (BT[b.type].wall ? 4 : 0);
@@ -118,6 +119,11 @@ function pickSite(f, u) {
   return best;
 }
 function assignTask(u, f) {
+  if (u.pin) { // warga koloni: bangun balai desa barunya dulu
+    const b = S.byId.get(u.pin);
+    if (b && !b.dead && !b.done) { setTask(u, 'toBuild', b); return true; }
+    u.pin = null;
+  }
   const j = u.job;
   if (j === 'build') {
     const t = pickSite(f, u);
@@ -125,26 +131,27 @@ function assignTask(u, f) {
     setTask(u, 'toBuild', t); return true;
   }
   const take = r => { setTask(u, 'toRes', r); r.claims++; u.claimed = true; return true; };
+  const rid = regionAt(u.x, u.y); // hanya yang bisa dicapai jalan kaki dari daratan ini
   if (j === 'food') {
     if (seasonIdx() !== 3) {
-      const farm = nearestBld(f, u.x, u.y, b => b.done && BT[b.type].farm && !b.worker);
+      const farm = nearestBld(f, u.x, u.y, b => b.done && BT[b.type].farm && !b.worker, rid);
       if (farm) { farm.worker = u.id; u.farm = farm.id; setTask(u, 'toFarm', null); return true; }
     }
-    const r = nearestRes('food', u.x, u.y, f.id, 28, true);
+    const r = nearestRes('food', u.x, u.y, f.id, 28, true, -1, rid);
     if (r) return take(r);
     let deer = null, bd = 26 * 26;
     for (const d of S.units) {
-      if (d.f >= 0 || d.dead) continue;
+      if (d.f >= 0 || d.dead || regionAt(d.x, d.y) !== rid) continue;
       const dd = dist2(d.x, d.y, u.x, u.y);
       if (dd < bd) { bd = dd; deer = d; }
     }
     if (deer) { setTask(u, 'hunt', deer); return true; }
     f.scarce.food = S.t;
-    const w = nearestRes('wood', u.x, u.y, f.id, 30, true);
+    const w = nearestRes('wood', u.x, u.y, f.id, 30, true, -1, rid);
     return w ? take(w) : false;
   }
   if (j === 'wood' || j === 'stone' || j === 'gold') {
-    const r = nearestRes(j, u.x, u.y, f.id, 48, true);
+    const r = nearestRes(j, u.x, u.y, f.id, 48, true, -1, rid);
     if (!r) { f.scarce[j] = S.t; u.job = null; return false; }
     return take(r);
   }
@@ -401,6 +408,99 @@ function planFleet(f, m) {
   else addWant(f, cost);
 }
 
+// ---------- Koloni lewat laut ----------
+function planColony(f, m) {
+  if (f.colonyMission) {
+    const sh = S.byId.get(f.colonyMission.ship);
+    if (sh && !sh.dead && sh.mission && sh.mission.kind === 'colony') return;
+    f.colonyMission = null;
+  }
+  if (!m.docks.length || m.pop < 18 || S.t < (f.colonyT || 0)) return;
+  const homeR = regionAt(f.home.x, f.home.y);
+  const colonies = S.buildings.filter(b => b.f === f.id && b.type === 'balai' && regionAt(b.x, b.y) !== homeR).length;
+  if (colonies >= Math.min(3, 1 + Math.floor(m.pop / 30))) return;
+  f.colonyT = S.t + 30;
+  const target = findColonyTarget(f, m);
+  if (!target) { f.colonyT = S.t + 120; return; }
+  const ship = m.boats.find(u => UT[u.type].transport && !u.mission && !u.cargo.length && boatWr(u) === target.wr);
+  if (!ship) { // butuh kapal angkut dulu
+    if (!m.boats.some(u => UT[u.type].transport) && !target.dock.queue.some(q => q.type === 'kapal')) {
+      const cost = UT.kapal.cost;
+      if (canAfford(f, cost, 40)) { pay(f, cost); target.dock.queue.push({ type: 'kapal', t: UT.kapal.time }); } else addWant(f, cost);
+    }
+    f.colonyT = S.t + 10;
+    return;
+  }
+  const cost = BT.balai.cost;
+  if (!canAfford(f, cost, 60)) { addWant(f, cost); return; }
+  const vill = m.vill.filter(u => u.type === 'warga' && !u.carry && !u.ride && !u.hidden && !u.pin && !BUSY.includes(u.state) && regionAt(u.x, u.y) === homeR)
+    .sort((a, b) => dist2(a.x, a.y, target.dock.x, target.dock.y) - dist2(b.x, b.y, target.dock.x, target.dock.y)).slice(0, 5);
+  if (vill.length < 4) return;
+  const guard = m.sold.length > 3 ? m.sold.find(u => u.type !== 'kepala' && !u.squad && !u.ride && !u.hidden && regionAt(u.x, u.y) === homeR) : null;
+  const crew = guard ? vill.concat([guard]) : vill;
+  pay(f, cost);
+  ship.mission = { kind: 'colony', state: 'load', dock: target.dock.id, units: crew.map(u => u.id), water: target.water, land: target.land, region: target.region, paid: Object.assign({}, cost), t: 0, ready: false };
+  for (const u of crew) { releaseTarget(u); u.ride = ship.id; u.state = 'toShip'; u.path = null; u.tgt = null; }
+  f.colonyMission = { ship: ship.id };
+  chron(`⛵ ${f.name} mengirim ekspedisi ${crew.length} orang ke pulau seberang.`, target.land[0], target.land[1], f.id);
+}
+// daratan lain (≥150 petak, hampir kosong) yang pantainya bisa dicapai dari dermaga sendiri
+function findColonyTarget(f, m) {
+  const W = S.w, N = W * S.h, home = regionAt(f.home.x, f.home.y), R = S.regionSize.length;
+  let best = null, bs = Infinity;
+  for (const dock of m.docks) {
+    const dw = dockWater(dock);
+    if (!dw) continue;
+    const wr = S.wregion[tI(Math.floor(dw[0]), Math.floor(dw[1]))];
+    const others = new Int32Array(R), mine = new Int32Array(R), landing = new Array(R).fill(null);
+    for (let i = 0; i < N; i++) {
+      const r = S.region[i];
+      if (r < 0) continue;
+      const o = S.territory[i];
+      if (o >= 0) { if (o === f.id) mine[r]++; else others[r]++; }
+      if (!TER_COST[S.terrain[i]] || S.block[i] >= 0) continue;
+      const x = i % W, y = (i / W) | 0;
+      for (let d = 0; d < 4; d++) {
+        const xx = x + DX8[d], yy = y + DY8[d];
+        if (!inB(xx, yy)) continue;
+        const j = tI(xx, yy);
+        if (S.wregion[j] !== wr || !waterCost(j)) continue;
+        const dd = dist2(x, y, dock.x, dock.y);
+        if (!landing[r] || dd < landing[r].d) landing[r] = { d: dd, land: [x, y], water: [xx, yy] };
+        break;
+      }
+    }
+    for (let r = 0; r < R; r++) {
+      if (r === home || !landing[r] || S.regionSize[r] < 150 || others[r] > S.regionSize[r] * 0.15 || mine[r] > S.regionSize[r] * 0.3) continue;
+      const s = Math.sqrt(landing[r].d) - Math.sqrt(S.regionSize[r]) * 0.8;
+      if (s < bs) { bs = s; best = { region: r, land: landing[r].land, water: landing[r].water, dock, wr }; }
+    }
+  }
+  return best;
+}
+// dipanggil kapal saat menurunkan penumpang (lihat updateTransport)
+function onShipLanded(f, ship, M, ids) {
+  if (M.kind === 'colony') colonyLanded(f, M, ids);
+  else if (M.kind === 'invade' && typeof invasionLanded === 'function') invasionLanded(f, ship, M, ids);
+}
+function onShipAborted(f, ship, M) {
+  if (M.kind === 'colony') { f.colonyMission = null; f.colonyT = S.t + 90; }
+}
+function colonyLanded(f, M, ids) {
+  f.colonyMission = null;
+  const [lx, ly] = M.land;
+  let spot = null;
+  for (let r = 2; r <= 10 && !spot; r++) for (let k = 0; k < 24 && !spot; k++) {
+    const a = rnd(0, Math.PI * 2), x = Math.floor(lx + Math.cos(a) * r) - 1, y = Math.floor(ly + Math.sin(a) * r) - 1;
+    if (canPlace('balai', x, y, f.id, 1) && regionAt(x + 1, y + 1) === M.region) spot = [x, y];
+  }
+  if (!spot) { chron(`🏝️ Ekspedisi ${f.name} mendarat, tetapi tidak menemukan tanah lapang untuk desa.`, lx, ly, f.id); return; }
+  const site = placeBuilding(f, 'balai', spot[0], spot[1]);
+  for (const id of ids) { const u = S.byId.get(id); if (u && !UT[u.type].mil) { u.pin = site.id; u.job = 'build'; } }
+  f.stats.colonies = (f.stats.colonies || 0) + 1;
+  chron(`🏝️ ${f.name} tiba di pulau seberang dan mulai mendirikan desa baru.`, spot[0] + 1, spot[1] + 1, f.id);
+}
+
 // ---------- Militer ----------
 function planMilitary(f, m) {
   if (!m.barracks.length || m.pop >= Math.max(f.popCap, 0) + 12) return;
@@ -440,7 +540,8 @@ function updateCampaign(f, m) {
   const enemies = S.factions.filter(g => g.alive && f.war[g.id]);
   if (!f.campaign) {
     if (!enemies.length || S.t < f.campaignCD) return;
-    const avail = m.sold.filter(u => (u.type !== 'kepala' || f.pers.agg > 0.7) && u.hp > u.maxhp * 0.6 && u.state !== 'retreat');
+    const homeR = regionAt(f.home.x, f.home.y);
+    const avail = m.sold.filter(u => (u.type !== 'kepala' || f.pers.agg > 0.7) && u.hp > u.maxhp * 0.6 && u.state !== 'retreat' && !u.ride && !u.hidden && regionAt(u.x, u.y) === homeR);
     const keep = Math.min(2, Math.floor(avail.length * 0.25));
     avail.sort((a, b) => dist2(a.x, a.y, f.home.x, f.home.y) - dist2(b.x, b.y, f.home.x, f.home.y));
     const army = avail.slice(keep);
