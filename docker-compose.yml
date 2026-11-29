@@ -1,0 +1,20 @@
+# Dunia Suku — untuk Dokploy (tipe Docker Compose) atau `docker compose up -d`.
+# Domain & HTTPS diatur di tab Domains Dokploy (service: dunia, port: 3000) — tidak perlu membuka port di sini.
+# Nilai env bisa diubah di tab Environment Dokploy tanpa menyunting file ini.
+services:
+  dunia:
+    build: .
+    restart: unless-stopped
+    environment:
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-1}
+      MAX_USERS: ${MAX_USERS:-50}
+      MAX_SLOTS: ${MAX_SLOTS:-10}
+      MAX_SAVE_MB: ${MAX_SAVE_MB:-20}
+      SESSION_DAYS: ${SESSION_DAYS:-30}
+    volumes:
+      - dunia-data:/data   # akun & dunia tersimpan (SQLite) — bertahan saat redeploy
+    expose:
+      - "3000"
+
+volumes:
+  dunia-data:

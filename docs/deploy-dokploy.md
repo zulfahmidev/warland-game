@@ -15,22 +15,22 @@ npm start                      # http://localhost:3000, database di ./data/
 PORT=8765 npm start            # port lain
 ```
 
-## Deploy di Dokploy
+## Deploy di Dokploy (Docker Compose)
 
-**1. Buat aplikasi.** Di Dokploy: **Create Application**, sumbernya repo Git ini. Build Type: **Dockerfile** (file `Dockerfile` ada di root).
+**1. Buat service.** Di project Dokploy: **Create Service → Compose**.
+- Provider: repo Git ini (branch `main`)
+- Compose Path: `./docker-compose.yml`
 
-**2. Volume (wajib).** Tanpa volume, semua akun dan dunia hilang setiap redeploy.
-- Advanced → Volumes / Mounts → **Volume Mount**
-- Volume Name: `dunia-data`
-- Mount Path: `/data`
+Compose membangun image dari `Dockerfile` yang sama.
 
-Pakai *volume* bernama, jangan bind mount ke folder host. Container berjalan sebagai user `node`, dan volume bernama otomatis bisa ditulis oleh user itu.
+**2. Volume.** Tidak perlu diatur manual. Compose sudah mendefinisikan volume bernama `dunia-data` di `/data`, jadi akun dan dunia bertahan saat redeploy. Jangan hapus volume itu.
 
-**3. Domain.** Domains → tambahkan domain Anda.
+**3. Domain.** Tab **Domains → Add Domain**.
+- Service Name: `dunia`
 - Container Port: `3000`
-- Aktifkan HTTPS (Let's Encrypt). Traefik di Dokploy yang mengurus sertifikatnya.
+- Aktifkan HTTPS (Let's Encrypt). Traefik di Dokploy yang mengurus sertifikat dan routing, jadi tidak perlu membuka port.
 
-**4. Environment (opsional).** Nilai bawaan sudah aman.
+**4. Environment (opsional).** Nilai bawaan sudah aman. Ubah di tab **Environment** service Compose, misalnya `ALLOW_SIGNUP=0`, lalu **Deploy** ulang.
 
 | Variabel | Bawaan | Arti |
 |---|---|---|
@@ -42,14 +42,16 @@ Pakai *volume* bernama, jangan bind mount ke folder host. Container berjalan seb
 | `TRUST_PROXY` | `1` (di Docker) | Percayai header `X-Forwarded-*` dari Traefik |
 | `COOKIE_SECURE` | `auto` | `auto` = cookie `Secure` bila diakses lewat HTTPS |
 
+`TRUST_PROXY` dan `COOKIE_SECURE` sudah diatur di Dockerfile dan tidak perlu diubah.
+
 Saran: setelah akun Anda (dan teman) dibuat, set `ALLOW_SIGNUP=0` lalu redeploy. Dengan begitu orang asing tidak bisa mendaftar.
 
-**5. Deploy.** Status sehat bisa dicek di `https://domain-anda/api/health`, yang harus menjawab `{"ok":true}`. Dockerfile juga punya `HEALTHCHECK`.
+**5. Deploy.** Tekan **Deploy**. Status sehat bisa dicek di `https://domain-anda/api/health`, yang harus menjawab `{"ok":true}`. Dockerfile juga punya `HEALTHCHECK`.
 
 ## Cadangan
 
 Semua data ada di volume `dunia-data`: `dunia.db`, ditambah `dunia.db-wal` dan `dunia.db-shm` saat server berjalan.
-- Cadangkan lewat fitur backup volume Dokploy, atau salin ketiga file itu saat container dihentikan.
+- Cadangkan lewat fitur backup volume Dokploy, atau salin ketiga file itu saat container dihentikan. Docker memberi nama volume itu dengan awalan nama project Compose, misalnya `<nama-project>_dunia-data`.
 - Pemain juga selalu bisa **Simpan ke File** sebagai cadangan pribadi.
 
 ## Keamanan yang sudah ada
