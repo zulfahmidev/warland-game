@@ -129,6 +129,7 @@ function unitSprite(type, fcolor, v, walk) {
   if (type === 'ksatria') c = fromMap(walk ? KNIGHT.walk : KNIGHT.stand, pal);
   else if (type === 'anak') c = fromMap(walk ? CHILD.walk : CHILD.stand, pal);
   else if (typeof UT !== 'undefined' && UT[type] && UT[type].naval) c = boatSprite(type, fcolor);
+  else if (type === 'pendobrak') c = ramSprite(fcolor);
   else if (type === 'rusa') c = fromMap(walk ? DEER.walk : DEER.stand, { r: '#a8743e', R: '#6a4520', W: '#f0e6d0', e: '#111' });
   else {
     const base = type === 'warga' && (v & 16) ? MAPS.wargaF : (MAPS[type] || MAPS.warga);
@@ -136,6 +137,16 @@ function unitSprite(type, fcolor, v, walk) {
     c = fromMap(base.concat(legs), pal);
   }
   SPR_CACHE.set(key, c);
+  return c;
+}
+
+// ---------- Pendobrak ----------
+function ramSprite(fc) {
+  const [c, x] = bctx(20, 15), wood = '#7a4e26', dark = '#4e3014';
+  R(x, dark, 2, 4, 16, 2); R(x, shade(fc, -0.2), 3, 2, 14, 2); R(x, fc, 4, 1, 12, 1); // atap kulit berwarna suku
+  R(x, wood, 3, 6, 2, 6); R(x, wood, 15, 6, 2, 6);                                    // rangka
+  R(x, '#9a7040', 0, 8, 19, 3); R(x, '#6e6e74', 0, 8, 3, 3);                          // kayu pendobrak + kepala besi
+  R(x, '#2e2e2e', 4, 12, 3, 3); R(x, '#2e2e2e', 13, 12, 3, 3);                        // roda
   return c;
 }
 

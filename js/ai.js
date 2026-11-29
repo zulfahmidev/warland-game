@@ -567,12 +567,15 @@ function planMilitary(f, m) {
   const war = anyWar(f);
   const rich = Math.floor(Math.min(f.res.food / 4, f.res.gold) / 120);
   let desired = Math.round(m.pop * (0.1 + 0.22 * f.pers.agg + (war ? 0.15 : 0))) + (f.threat > 0 ? 3 : 0) + Math.min(rich, 25);
+  desired = Math.max(desired, f.armyGoal || 0); // kampanye butuh pasukan lebih besar
   desired = Math.min(desired, Math.max(0, m.pop - 8));
   const queued = m.barracks.reduce((s, b) => s + b.queue.length, 0);
   if (m.sold.length + queued >= desired) return;
   const bar = m.barracks.filter(b => b.queue.length < 2).sort((a, b) => a.queue.length - b.queue.length)[0];
   if (!bar) return;
-  const type = f.age >= 1 && chance(0.3) ? 'ksatria' : chance(0.42) ? 'pemanah' : 'prajurit';
+  const rams = m.sold.filter(u => UT[u.type].siege).length + m.barracks.reduce((s, b) => s + b.queue.filter(q => q.type === 'pendobrak').length, 0);
+  const fortified = war && S.buildings.some(b => f.war[b.f] && b.done && (BT[b.type].wall || b.type === 'menara' || b.type === 'benteng'));
+  const type = f.age >= 1 && fortified && rams < 2 + Math.floor(m.sold.length / 12) && chance(0.35) ? 'pendobrak' : f.age >= 1 && chance(0.3) ? 'ksatria' : chance(0.42) ? 'pemanah' : 'prajurit';
   const cost = UT[type].cost;
   if (canAfford(f, cost, 40 + m.pop * 3)) { pay(f, cost); bar.queue.push({ type, t: UT[type].time }); }
   else addWant(f, cost);
@@ -610,8 +613,13 @@ function updateCampaign(f, m) {
     let g = null, bs = Infinity;
     for (const e of enemies) { const s = distf(e.home.x, e.home.y, f.home.x, f.home.y) * (0.5 + milStrength(e) / Math.max(1, unitsStrength(army))); if (s < bs) { bs = s; g = e; } }
     let tb = null, bd = Infinity;
-    for (const b of S.buildings) if (b.f === g.id) { const d = distf(b.x, b.y, f.home.x, f.home.y) - (b.type === 'balai' ? 12 : 0) + (BT[b.type].wall ? 6 : 0); if (d < bd) { bd = d; tb = b; } }
+    for (const b of S.buildings) if (b.f === g.id && !BT[b.type].bridge) { const d = distf(b.x, b.y, f.home.x, f.home.y) - (b.type === 'balai' ? 25 : 0) + (BT[b.type].wall ? 6 : 0); if (d < bd) { bd = d; tb = b; } }
     if (!tb) return;
+    // menyerang hanya bila cukup kuat melawan pertahanan sasaran (prajurit + menara/benteng; tembok tanpa pendobrak lebih berat)
+    const def = defenseStrength(g, tb), rams = army.some(u => UT[u.type].siege);
+    const need = def.s * 1.3 * (def.walls > 6 && !rams ? 1.4 : 1);
+    f.armyGoal = Math.ceil(need) + 2;
+    if (unitsStrength(army) < need && army.length < 40) { f.campaignCD = S.t + 20; return; }
     const tR = regionAt(tb.x, tb.y);
     if (tR !== homeR && tR >= 0) { // sasaran di seberang laut
       const plan = navalPlan(f, m, tR, tb);
@@ -654,6 +662,7 @@ function updateCampaign(f, m) {
     return;
   }
   if (!f.war[c.g] || !g.alive) { c.state = 'retreat'; }
+  if (!c.naval && (c.state === 'rally' || c.state === 'march') && c.t % 3 === 0) reinforce(f, m, c);
   if (c.state === 'rally') {
     const arrived = units.filter(u => dist2(u.x, u.y, c.rally.x, c.rally.y) < 36).length;
     if (arrived >= units.length * 0.7 || c.t > 50) { c.state = 'march'; c.start = str; for (const u of units) { u.state = 'march'; u.path = null; } }
@@ -666,7 +675,8 @@ function updateCampaign(f, m) {
       if (!tb) { c.state = 'retreat'; chron(`🏳️ Pasukan ${f.name} tidak menemukan sasaran lagi dan pulang.`, c.center.x, c.center.y, f.id); }
       else { c.target = tb.id; for (const u of units) if (u.state === 'march') u.path = null; }
     }
-    if (str < c.start * 0.35 || c.t > DAY * 2.5) {
+    const local = localEnemyStrength(f, c.center, 12);
+    if ((str < local * 0.6 && str < c.start * 0.6) || str < c.start * 0.2 || c.t > DAY * 4) { // mundur hanya bila benar-benar kalah kuat
       c.state = 'retreat';
       chron(`🏳️ Serangan ${f.name} ke ${g.name} gagal — pasukan mundur.`, c.center.x, c.center.y, f.id);
     }
@@ -688,10 +698,37 @@ function updateCampaign(f, m) {
     if (home >= units.length * 0.8 || c.t > DAY * 3.5) endCampaign(f);
   }
 }
+// kekuatan pertahanan di sekitar sasaran: seluruh prajurit lawan (mereka akan datang membela) + menara/benteng/balai dekat sasaran
+function defenseStrength(g, tb) {
+  let s = 0, walls = 0;
+  for (const u of S.units) if (!u.dead && u.f === g.id && UT[u.type].mil && !UT[u.type].naval) s += UT[u.type].val * u.hp / u.maxhp;
+  for (const b of S.buildings) {
+    if (b.f !== g.id || !b.done || distf(b.x, b.y, tb.x, tb.y) > 14) continue;
+    s += b.type === 'menara' ? 1.2 : b.type === 'benteng' ? 3.5 : b.type === 'balai' ? 1 : 0;
+    if (BT[b.type].wall) walls++;
+  }
+  return { s, walls };
+}
+function localEnemyStrength(f, at, r) {
+  if (!at) return 0;
+  let s = 0;
+  forUnitsNear(at.x, at.y, r, o => { if (hostile(f.id, o.f) && UT[o.type].mil) s += UT[o.type].val * o.hp / o.maxhp; });
+  for (const b of S.buildings) if (b.done && hostile(f.id, b.f) && dist2(b.x, b.y, at.x, at.y) < r * r) s += b.type === 'menara' ? 1.2 : b.type === 'benteng' ? 3.5 : b.type === 'balai' ? 1 : 0;
+  return s;
+}
+// prajurit baru yang menganggur di rumah menyusul kampanye darat (tetap sisakan 2 penjaga)
+function reinforce(f, m, c) {
+  const homeR = regionAt(f.home.x, f.home.y);
+  const idle = m.sold.filter(u => !u.squad && u.type !== 'kepala' && !u.hidden && !u.ride && u.hp > u.maxhp * 0.7 && regionAt(u.x, u.y) === homeR && dist2(u.x, u.y, f.home.x, f.home.y) < 400);
+  for (const u of idle.slice(0, Math.max(0, Math.min(3, idle.length - 2)))) {
+    releaseTarget(u); u.squad = true; u.state = c.state; u.path = null; u.tgt = null;
+    c.units.push(u.id); c.start += UT[u.type].val;
+  }
+}
 function endCampaign(f, msg) {
   if (msg) chron(msg, f.home.x, f.home.y, f.id);
   if (f.campaign) for (const id of f.campaign.units) { const u = S.byId.get(id); if (u) { u.squad = false; if (u.state !== 'retreat' && u.state !== 'aboard' && u.state !== 'toShip') u.state = 'idle'; } }
-  f.campaign = null;
+  f.campaign = null; f.armyGoal = 0;
   f.campaignCD = S.t + 45 + (1 - f.pers.agg) * 60;
 }
 

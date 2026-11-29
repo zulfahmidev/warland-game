@@ -25,9 +25,10 @@ const UT = {
   prajurit: { name: 'Prajurit',    hp: 100, dmg: 9,  armor: 2, range: 1.2, cd: 1.0, speed: 2.15, cost: { food: 60, gold: 25 }, time: 16, mil: true, bld: 0.7, val: 1 },
   pemanah:  { name: 'Pemanah',     hp: 60,  dmg: 7,  armor: 0, range: 6.5, cd: 1.6, speed: 2.3, cost: { food: 45, wood: 45, gold: 10 }, time: 16, mil: true, ranged: true, bld: 0.25, val: 0.9 },
   ksatria:  { name: 'Ksatria',     hp: 160, dmg: 14, armor: 3, range: 1.3, cd: 1.1, speed: 3.6, cost: { food: 90, gold: 70 }, time: 24, mil: true, age: 1, bld: 0.5, val: 1.8 },
+  pendobrak: { name: 'Pendobrak',    hp: 320, dmg: 12, armor: 6, range: 1.3, cd: 2.2, speed: 1.5, cost: { wood: 160, gold: 40 }, time: 30, mil: true, siege: true, age: 1, bld: 6, val: 1.2 },
   kepala:   { name: 'Kepala Suku', hp: 200, dmg: 13, armor: 3, range: 1.2, cd: 1.0, speed: 2.2, mil: true, leader: true, bld: 0.6, val: 1.5 },
   kapalperang: { name: 'Kapal Perang', hp: 260, dmg: 9, armor: 2, range: 6.5, cd: 1.6, speed: 2.5, cost: { wood: 150, gold: 50 }, time: 26, naval: true, mil: true, ranged: true, bld: 0.6, val: 1.6, age: 1 },
-  kapal:    { name: 'Kapal Angkut',   hp: 220, dmg: 0, armor: 1, speed: 2.3, cost: { wood: 140, food: 40 }, time: 24, naval: true, transport: true, cap: 8 },
+  kapal:    { name: 'Kapal Angkut',   hp: 220, dmg: 0, armor: 1, speed: 2.3, cost: { wood: 140, food: 40 }, time: 24, naval: true, transport: true, cap: 12 },
   perahu:   { name: 'Perahu Nelayan', hp: 70, dmg: 0, armor: 0, speed: 2.4, cost: { wood: 50 }, time: 14, naval: true, fishing: true },
   rusa:     { name: 'Rusa',        hp: 25,  dmg: 0,  armor: 0, speed: 2.7 },
 };
@@ -71,7 +72,7 @@ function makeFaction(def, x, y, nomad, id, t) {
     campaign: null, campaignCD: DAY * 1.5, alarm: null, threat: 0, mode: 'Mendirikan desa', want: { wood: 0, stone: 0, gold: 0 },
     stats: { born: 0, died: 0, kills: 0, built: 0, maxPop: 0, founded: t, fish: 0 }, home: { x: x + 0.5, y: y + 0.5 }, popCap: 0,
     birthT: t + 20, nextThink: rnd(0, 1), nextDiplo: rnd(0, 3), wallPlan: null, camp: null, scarce: {}, area: 0, posts: [], m: null,
-    famineT: 0, born: t, declineT: 0,
+    famineT: 0, born: t, declineT: 0, armyGoal: 0,
   };
 }
 function makeBuilding(fid, age, type, x, y, id, t) {
@@ -327,7 +328,7 @@ function dealDamage(t, dmg, src) {
     if (t.f >= 0) raiseAlarm(S.factions[t.f], t.x, t.y);
     if (t.hp <= 0) killUnit(t, src);
   } else {
-    const d = Math.max(1, dmg - (BT[t.type].armor || 0));
+    const d = Math.max(1, dmg * (1 - Math.min(0.5, (BT[t.type].armor || 0) * 0.08))); // persentase, bukan potongan tetap
     t.hp -= d; t.lastHit = S.t;
     if (chance(0.4)) S.particles.push({ x: t.x + rnd(0, t.w), y: t.y + rnd(0, t.h), vx: rnd(-1, 1), vy: rnd(-2, -0.5), life: 0.5, col: '#8a7a6a', g: 5 });
     raiseAlarm(S.factions[t.f], t.x + t.w / 2, t.y + t.h / 2);
@@ -348,6 +349,7 @@ function attack(u, t) {
   else { playSfx('hit', tx, ty); dealDamage(t, dmg, u); }
 }
 function nearestHostile(u, r, milFirst) {
+  if (UT[u.type].siege) return null; // pendobrak hanya untuk bangunan
   let best = null, bs = Infinity;
   const reachShips = UT[u.type].ranged || UT[u.type].naval;
   forUnitsNear(u.x, u.y, r, o => {
@@ -357,6 +359,17 @@ function nearestHostile(u, r, milFirst) {
     if (milFirst && UT[o.type].mil) s *= 0.5;
     if (s < bs) { bs = s; best = o; }
   });
+  return best;
+}
+function siegeTarget(u, r) {
+  let best = null, bs = Infinity;
+  for (const b of S.buildings) {
+    if (!hostile(u.f, b.f)) continue;
+    const d = distf(b.x + b.w / 2, b.y + b.h / 2, u.x, u.y);
+    if (d > r) continue;
+    const s = d - (BT[b.type].wall || b.type === 'menara' || b.type === 'benteng' ? 4 : 0);
+    if (s < bs) { bs = s; best = b; }
+  }
   return best;
 }
 function nearestHostileBld(u, r) {
@@ -501,7 +514,8 @@ function updateVillager(u, f, dt) {
         if (b.prog >= D.time) { onBuilt(b); u.state = 'idle'; u.tgt = null; }
       } else {
         if (f.res.wood < 1) { u.state = 'idle'; u.tgt = null; return; }
-        const add = dt * 10; b.hp = Math.min(b.maxhp, b.hp + add); f.res.wood -= add / 25;
+        if (S.t - b.lastHit < 4) { u.state = 'idle'; u.tgt = null; return; } // tidak memperbaiki di tengah serangan
+        const add = dt * 5; b.hp = Math.min(b.maxhp, b.hp + add); f.res.wood -= add / 25;
       }
       return;
     }
@@ -636,12 +650,17 @@ function updateSoldier(u, f, dt) {
   if (u.hp < u.maxhp * fleeAt && u.state !== 'retreat' && !(c && c.state === 'march' && u.type !== 'kepala' && chance(0.3))) { u.squad = false; setTask(u, 'retreat', null); }
   if (u.thinkT <= 0 && u.state !== 'retreat') {
     u.thinkT = 0.4;
-    const r = u.type === 'kepala' && !c ? 4 : c ? 7 : f.alarm ? 11 : 7;
-    const e = nearestHostile(u, r, true);
-    if (e && (!u.tgt || u.tgt.kind !== 'unit' || u.state !== 'engage')) { u.prev = u.state === 'engage' ? u.prev : u.state; setTask(u, 'engage', e); }
-    else if (!e && c && c.state === 'march' && u.state !== 'engage') {
-      const b = nearestHostileBld(u, 4.5);
-      if (b) { u.prev = 'march'; setTask(u, 'engage', b); }
+    if (UT[u.type].siege) { // pendobrak: tembok, gerbang & menara lebih dulu
+      const b = siegeTarget(u, c ? 9 : 5);
+      if (b && (u.state !== 'engage' || u.tgt !== b)) { u.prev = u.state === 'engage' ? u.prev : u.state; setTask(u, 'engage', b); }
+    } else {
+      const r = u.type === 'kepala' && !c ? 4 : c ? 7 : f.alarm ? 11 : 7;
+      const e = nearestHostile(u, r, true);
+      if (e && (!u.tgt || u.tgt.kind !== 'unit' || u.state !== 'engage')) { u.prev = u.state === 'engage' ? u.prev : u.state; setTask(u, 'engage', e); }
+      else if (!e && c && c.state === 'march' && u.state !== 'engage') {
+        const b = nearestHostileBld(u, 4.5);
+        if (b) { u.prev = 'march'; setTask(u, 'engage', b); }
+      }
     }
   }
   switch (u.state) {
