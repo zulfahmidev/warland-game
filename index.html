@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>Dunia Suku — Simulasi Peradaban AI</title>
 <style>
-  :root{ --panel:rgba(14,19,27,.88); --line:rgba(255,255,255,.09); --ink:#eef2f7; --muted:#97a3b3; --accent:#f0b340; }
+  :root{ --topH:46px; --panel:rgba(14,19,27,.88); --line:rgba(255,255,255,.09); --ink:#eef2f7; --muted:#97a3b3; --accent:#f0b340; }
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;overflow:hidden;background:#0b1622;color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:13px}
   #view{position:fixed;inset:0;display:block;touch-action:none;cursor:grab}
@@ -22,11 +22,11 @@
   .grp button.on{background:var(--accent);color:#2a1a00}
   .tbtn{background:var(--panel);border:1px solid var(--line)}
   .tbtn.on{border-color:var(--accent);color:var(--accent)}
-  .side{position:fixed;top:52px;bottom:10px;width:290px;background:var(--panel);border:1px solid var(--line);border-radius:14px;z-index:4;display:flex;flex-direction:column;overflow:hidden}
+  .side{position:fixed;top:calc(var(--topH) + 6px);bottom:10px;width:290px;background:var(--panel);border:1px solid var(--line);border-radius:14px;z-index:4;display:flex;flex-direction:column;overflow:hidden}
   .side h3{margin:0;padding:10px 12px;font-size:13px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);cursor:pointer;user-select:none}
   .side .body{overflow:auto;padding:8px;flex:1}
   .side.collapsed{bottom:auto} .side.collapsed .body{display:none}
-  #left{left:10px;bottom:auto;max-height:calc(100vh - 62px)} #right{right:10px;bottom:auto;max-height:calc(100vh - 230px)}
+  #left{left:10px;bottom:auto;max-height:calc(100vh - var(--topH) - 16px)} #right{right:10px;bottom:auto;max-height:calc(100vh - var(--topH) - 184px)}
   .fc{background:rgba(255,255,255,.035);border:1px solid var(--line);border-radius:10px;padding:8px 9px;margin-bottom:6px;cursor:pointer}
   .fc:hover{background:rgba(255,255,255,.07)} .fc.on{border-color:rgba(240,179,64,.6)}
   .fc.dead{opacity:.45;cursor:default}
@@ -88,14 +88,18 @@
   .mpanel .form{display:grid;grid-template-columns:1fr 1fr;gap:12px} .mpanel .form select,.mpanel .form input{width:100%}
   .mfoot{margin-top:16px;color:var(--muted);font-size:12px;text-align:center}
   .mback{background:transparent;border:0;color:var(--muted);padding:0;margin-bottom:10px;font-weight:700} .mback:hover{color:var(--ink)}
-  #pausedBadge{position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:5;background:rgba(240,179,64,.95);color:#2a1a00;font-weight:800;border-radius:999px;padding:5px 14px;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.35)}
-  #toasts{position:fixed;top:92px;left:50%;transform:translateX(-50%);z-index:6;display:flex;flex-direction:column;gap:6px;align-items:center;width:min(520px,calc(100vw - 24px));pointer-events:none}
+  #pausedBadge{white-space:nowrap;position:fixed;top:calc(var(--topH) + 8px);left:50%;transform:translateX(-50%);z-index:5;background:rgba(240,179,64,.95);color:#2a1a00;font-weight:800;border-radius:999px;padding:5px 14px;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+  #toasts{position:fixed;top:calc(var(--topH) + 44px);left:50%;transform:translateX(-50%);z-index:6;display:flex;flex-direction:column;gap:6px;align-items:center;width:min(440px,calc(100vw - 24px));pointer-events:none}
   .toast{pointer-events:auto;cursor:pointer;background:rgba(14,19,27,.95);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:8px 12px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.4);animation:tin .25s ease-out;transition:opacity .4s}
   .toast.out{opacity:0}
   @keyframes tin{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
   @media (max-width:1500px){ #top .lbl{display:none} }
   @media (max-width:900px){ .side{width:240px} #right{display:none} }
-  @media (max-width:600px){ #left{top:auto;bottom:10px;max-height:40vh;width:calc(100vw - 20px)} #left.collapsed{bottom:10px} #br{bottom:auto;top:96px} #insp{bottom:auto;top:96px} #top .title{display:none} #pausedBadge{top:96px} #toasts{top:130px} .mtitle{font-size:24px} }
+  @media (max-width:600px){
+    #top{gap:5px;padding:5px 6px} #top .title{display:none} .pill{padding:3px 8px;font-size:12px} .grp{padding:2px} .grp button{padding:3px 7px} .tbtn{padding:3px 8px}
+    #left{top:auto;bottom:10px;max-height:40vh;width:calc(100vw - 20px)} #left.collapsed{bottom:10px}
+    #br{bottom:auto;top:calc(var(--topH) + 6px)} #insp{bottom:10px;z-index:7} #toasts{top:calc(var(--topH) + 118px)} #pausedBadge{font-size:12px;padding:4px 11px} .mtitle{font-size:24px} .mpanel{padding:20px 16px}
+  }
 </style>
 </head>
 <body>

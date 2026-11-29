@@ -96,7 +96,7 @@ function parseSave(text) {
 const SAVE_MAX_BYTES = 25 * 1024 * 1024;
 function saveFileProblem(size) {
   if (!(size > 0)) return 'File kosong.';
-  if (size > SAVE_MAX_BYTES) return `File terlalu besar (${(size / 1048576).toFixed(0)} MB) — file dunia biasanya di bawah 3 MB.`;
+  if (size > SAVE_MAX_BYTES) return `File terlalu besar (${(size / 1048576).toFixed(1)} MB) — file dunia biasanya di bawah 3 MB.`;
   return null;
 }
 
@@ -127,7 +127,12 @@ function validateWorld(ns) {
   for (const b of ns.buildings) { ent(b, 'bld'); if (!hasOwn(BT, b.type) || !inMap(b.x, b.y) || !Number.isInteger(b.f) || b.f < 0 || b.f >= F || !Array.isArray(b.queue)) bad('data bangunan'); }
   for (const r of ns.resources) { ent(r, 'res'); if (!hasOwn(RES_DEF, r.res) || !inMap(r.x, r.y) || !okNum(r.amt)) bad('data sumber daya'); }
   for (const k of ['projectiles', 'log', 'history', 'marks', 'saplings']) if (!Array.isArray(ns[k])) ns[k] = [];
-  for (const p of ns.projectiles) if (!p || !okNum(p.x) || !okNum(p.y)) bad('data proyektil');
+  const okF = f => Number.isInteger(f) && f >= -1 && f < F;
+  for (const p of ns.projectiles) {
+    if (!p || !okNum(p.x) || !okNum(p.y)) bad('data proyektil');
+    if (p.sf !== undefined && !okF(p.sf)) bad('data proyektil');
+    if (p.src && typeof p.src === 'object' && !('$r' in p.src) && !okF(p.src.f)) bad('data proyektil'); // sumber semu menara
+  }
   for (const e of ns.log) {
     if (!e || typeof e !== 'object' || typeof e.text !== 'string') bad('data kronik');
     e.x = okNum(e.x) ? e.x : -1; e.y = okNum(e.y) ? e.y : -1; e.t = okNum(e.t) ? e.t : 0;

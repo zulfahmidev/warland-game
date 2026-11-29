@@ -4,7 +4,8 @@ const $ = id => document.getElementById(id);
 let speed = 2, paused = false, chronDirty = true, lastUI = 0, realSpeed = 0;
 const SPEEDS = [1, 2, 4, 8, 16];
 // peristiwa besar juga muncul sebagai notifikasi singkat di tengah atas
-const TOAST_RE = /PERANG|berdamai|persekutuan|memasuki Zaman|ditaklukkan|musnah dari dunia|gugur|menyelesaikan (Benteng|Monumen)|pengembara baru/;
+const TOAST_RE = /perang|berdamai|persekutuan|memasuki zaman|ditaklukkan|musnah dari dunia|gugur|menyelesaikan (benteng|monumen)|pengembara baru/i;
+const TOUCH = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 function onChronicle() {
   chronDirty = true;
   if (!S || S.trial) return;
@@ -67,9 +68,11 @@ function fmt(n) { n = Math.floor(n); return n >= 10000 ? (n / 1000).toFixed(0) +
 function updateTop() {
   const h = hourOf(), hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
   const wIcon = { cerah: isNight() ? '🌙' : '☀️', hujan: '🌧️', salju: '🌨️' }[S.weather.type];
-  $('tTime').textContent = `Tahun ${yearNum()} · Hari ${dayNum()} · ${SEASON_ICON[seasonIdx()]} ${SEASONS[seasonIdx()]} · ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wIcon}`;
-  const lag = !paused && speed > 1 && realSpeed > 0 && realSpeed < speed * 0.85; // komputer tidak sanggup secepat pilihan
-  $('tPop').innerHTML = `👥 ${S.units.filter(u => u.f >= 0).length} jiwa · 🏘️ ${S.factions.filter(f => f.alive).length} suku${lag ? ` · <span class="warnsp" title="Komputer tidak sanggup secepat ${speed}×">⚠️ aktual ${realSpeed.toFixed(1)}×</span>` : ''}`;
+  const compact = SW < 600, clock = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  $('tTime').textContent = compact ? `Th${yearNum()} H${dayNum()} ${SEASON_ICON[seasonIdx()]} ${clock} ${wIcon}` : `Tahun ${yearNum()} · Hari ${dayNum()} · ${SEASON_ICON[seasonIdx()]} ${SEASONS[seasonIdx()]} · ${clock} ${wIcon}`;
+  const lag = !paused && realSpeed > 0 && realSpeed < speed * 0.85; // komputer tidak sanggup secepat pilihan
+  const people = S.units.filter(u => u.f >= 0).length, tribes = S.factions.filter(f => f.alive).length;
+  $('tPop').innerHTML = `${compact ? `👥 ${people} · 🏘️ ${tribes}` : `👥 ${people} jiwa · 🏘️ ${tribes} suku`}${lag ? ` · <span class="warnsp" title="Komputer tidak sanggup secepat ${speed}×">⚠️ ${compact ? '' : 'aktual '}${realSpeed.toFixed(1)}×</span>` : ''}`;
 }
 function updateFactions() {
   const fs = S.factions.slice().sort((a, b) => (b.alive - a.alive) || ((b.pop || 0) - (a.pop || 0)));
@@ -158,7 +161,12 @@ cv.addEventListener('pointermove', e => {
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   if (!drag.moved && Math.hypot(dx, dy) > 6) { drag.moved = true; VIEW.follow = false; }
-  if (drag.moved) { CAM.x = drag.cx - dx / CAM.z; CAM.y = drag.cy - dy / CAM.z; clampCam(); }
+  if (drag.moved) {
+    const wx = drag.cx - dx / CAM.z, wy = drag.cy - dy / CAM.z;
+    CAM.x = wx; CAM.y = wy; clampCam();
+    if (CAM.x !== wx) { drag.cx = CAM.x; drag.x = e.clientX; } // tertahan di tepi → arah balik langsung bergerak
+    if (CAM.y !== wy) { drag.cy = CAM.y; drag.y = e.clientY; }
+  }
 });
 cv.addEventListener('pointerup', e => {
   if (drag && !drag.moved && S) pickAt(e.clientX, e.clientY);
@@ -172,7 +180,11 @@ cv.addEventListener('wheel', e => {
   const [ax, ay] = screenToWorld(e.clientX, e.clientY);
   CAM.x += bx - ax; CAM.y += by - ay; clampCam();
 }, { passive: false });
-function clampCam() { if (!S) return; [CAM.x, CAM.y] = clampCamPos(CAM.x, CAM.y, CAM.z, SW, SH, S.w * TS, S.h * TS); }
+function clampCam() {
+  if (!S) return;
+  const mobile = SW <= 600, padX = mobile ? 0 : 300, padY = mobile ? SH * 0.3 : $('top').offsetHeight + 10; // panel samping / bar atas / panel bawah HP
+  [CAM.x, CAM.y] = clampCamPos(CAM.x, CAM.y, CAM.z, SW, SH, S.w * TS, S.h * TS, padX, padY);
+}
 function pickAt(sx, sy) {
   const [wx, wy] = screenToWorld(sx, sy);
   let best = null, bd = (10 / Math.max(1, CAM.z * 0.6)) ** 2 + 30;
@@ -190,8 +202,8 @@ function pickAt(sx, sy) {
 }
 const keys = {};
 window.addEventListener('keydown', e => {
-  if (['INPUT', 'SELECT'].includes(e.target.tagName)) return;
   const k = e.key.toLowerCase();
+  if (k !== 'escape' && ['INPUT', 'SELECT'].includes(e.target.tagName)) return;
   if (k === 'escape') {
     if (!$('modal').classList.contains('hidden')) closeModal();
     else if (menuOpen()) { if (menuView !== 'main') openMenu('main'); else closeMenu(); }
@@ -222,8 +234,15 @@ function syncToggles() { $('bTerr').classList.toggle('on', VIEW.showTerr); $('bL
 function togglePanel(id) { $(id).classList.toggle('collapsed'); }
 
 // ---------- Modal ----------
-function showModal(html) { $('modalBody').innerHTML = '<button class="x" onclick="closeModal()">✕</button>' + html; $('modal').classList.remove('hidden'); }
-function closeModal() { $('modal').classList.add('hidden'); pendingSave = null; }
+function showModal(html) { $('modalBody').innerHTML = '<button class="x" onclick="closeModal()">✕</button>' + html; $('modal').classList.remove('hidden'); syncInert(); }
+function closeModal() { $('modal').classList.add('hidden'); pendingSave = null; syncInert(); }
+// elemen di belakang menu/modal tidak boleh menerima fokus atau klik (mis. tombol kecepatan yang masih terfokus)
+function syncInert() {
+  const modal = !$('modal').classList.contains('hidden'), menu = menuOpen();
+  for (const id of ['top', 'left', 'right', 'br', 'insp', 'toasts', 'pausedBadge']) $(id).inert = menu || modal;
+  $('menu').inert = modal;
+  if ((menu || modal) && document.activeElement && !$(modal ? 'modal' : 'menu').contains(document.activeElement)) document.activeElement.blur();
+}
 // ---------- Menu utama / menu jeda ----------
 let menuView = null, menuWasPaused = false;
 const menuOpen = () => !$('menu').classList.contains('hidden');
@@ -233,13 +252,14 @@ function openMenu(view = 'main') {
   renderMenu();
   $('menu').classList.remove('hidden');
   $('menu').classList.toggle('fresh', !S); // tanpa dunia: latar penuh; dengan dunia: dunia terlihat samar di belakang
-  syncSpeed();
+  syncSpeed(); syncInert();
+  const first = $('menuBody').querySelector('.mbtn.primary, .mbtn, .btn'); if (first) first.focus({ preventScroll: true }); // Enter = pilihan utama
 }
 function closeMenu(resume) {
   if (!S) return; // belum ada dunia → menu utama tetap
   $('menu').classList.add('hidden'); menuView = null;
   paused = resume ? false : menuWasPaused;
-  syncSpeed();
+  syncSpeed(); syncInert();
 }
 const mbtn = (ic, label, sub, on, primary) => `<button class="mbtn${primary ? ' primary' : ''}" onclick="${on}"><span class="ic">${ic}</span><span>${label}<small>${sub}</small></span></button>`;
 function renderMenu() {
@@ -251,7 +271,7 @@ function renderMenu() {
         <label>Jumlah suku <select id="oF">${[2, 3, 4, 5, 6, 7, 8].map(n => `<option ${n === 5 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label>Ukuran dunia <select id="oS"><option value="120x84">Kecil</option><option value="160x110" selected>Sedang</option><option value="210x140">Besar</option></select></label>
         <label>Warga awal <select id="oV">${[6, 8, 10, 12].map(n => `<option ${n === 8 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-        <label>Seed <input id="oSeed" inputmode="numeric" value="${Math.floor(Math.random() * 1e6)}" style="width:120px"></label>
+        <label>Seed <input id="oSeed" inputmode="numeric" value="${Math.floor(Math.random() * 1e6)}"></label>
       </div>
       ${S ? '<p class="muted small">⚠️ Dunia yang sedang berjalan akan diganti. Simpan ke file dulu kalau ingin melanjutkannya nanti.</p>' : ''}
       <button class="btn" onclick="startFromMenu()">🌍 Ciptakan & Tonton</button>`;
@@ -285,7 +305,7 @@ function renderMenu() {
       ${S ? mbtn('💾', 'Simpan ke File', 'Unduh dunia ini sebagai file .json', 'downloadWorld()') : ''}
       ${mbtn('❔', 'Cara Menonton', 'Apa yang terjadi & kontrolnya', "openMenu('help')")}
     </div>
-    <div class="mfoot">Dunia hanya tersimpan lewat file${S ? ' · Esc untuk kembali' : ''}</div>`;
+    <div class="mfoot">Dunia hanya tersimpan lewat file${S && !TOUCH ? ' · Esc untuk kembali' : ''}</div>`;
 }
 function startFromMenu() {
   const [w, h] = $('oS').value.split('x').map(Number);
@@ -294,6 +314,7 @@ function startFromMenu() {
 }
 const openHelp = () => openMenu('help');
 function openStats() {
+  if (!S) return;
   const fs = S.factions;
   showModal(`<h2>📈 Statistik Dunia</h2><canvas id="chart" width="900" height="320"></canvas>
     <div class="legend">${fs.map(f => `<span><i style="background:${f.color}"></i>${f.name}</span>`).join('')}</div>
@@ -324,6 +345,7 @@ function startWorld(opts) {
 // bagian bersama setelah dunia dibuat atau dimuat dari file
 function afterWorldReady(cam) {
   selectObj(null); VIEW.follow = false;
+  $('toasts').textContent = ''; // notifikasi dunia lama
   SPR_CACHE.forEach((v, k) => { if (k.startsWith('u|') || k.startsWith('b|')) SPR_CACHE.delete(k); });
   buildTerrain(); setupMini();
   simAcc = 0;
@@ -335,8 +357,16 @@ function afterWorldReady(cam) {
   }
   clampCam();
   chronDirty = true;
-  updateFactions(); updateChron(); updateTop();
+  if (SW < 600 && !leftAutoCollapsed) { leftAutoCollapsed = true; $('left').classList.add('collapsed'); } // layar HP: peta lebih lega
+  updateFactions(); updateChron(); updateTop(); syncTopH();
 }
+let leftAutoCollapsed = false;
+// tinggi bar atas (bisa terbungkus beberapa baris) → posisi panel, peta mini, lencana & notifikasi
+function syncTopH() {
+  document.documentElement.style.setProperty('--topH', $('top').offsetHeight + 'px');
+  $('pausedBadge').textContent = SW <= 600 ? '⏸ Dijeda' : TOUCH ? '⏸ Dijeda — ketuk ▶ untuk lanjut' : '⏸ Dijeda — tekan Spasi untuk lanjut';
+}
+if (typeof ResizeObserver === 'function') new ResizeObserver(syncTopH).observe($('top'));
 
 // ---------- Simpan / buka file dunia ----------
 const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -391,7 +421,7 @@ $('fileIn').addEventListener('change', e => {
 // ---------- Loop ----------
 let lastT = performance.now(), simAcc = 0, spMeasureT = 0, spMeasureSim = 0;
 function frame(now) {
-  const rdt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+  const wall = (now - lastT) / 1000, rdt = Math.min(0.1, wall); lastT = now;
   if (S) {
     if (!paused) {
       simAcc += rdt * speed;
@@ -405,7 +435,7 @@ function frame(now) {
       if (simAcc > 1) simAcc = 1;
     }
     VIEW.alpha = clamp(simAcc / 0.1, 0, 1);
-    if (!paused) spMeasureT += rdt;
+    if (!paused) { if (wall > 1) { spMeasureT = 0; spMeasureSim = 0; } else spMeasureT += wall; } // jeda panjang (tab tersembunyi) → ukur ulang
     if (spMeasureT >= 1) { realSpeed = spMeasureSim / spMeasureT; spMeasureT = 0; spMeasureSim = 0; }
     const sp = 600 * rdt / CAM.z;
     if (keys['w'] || keys['arrowup']) { CAM.y -= sp; VIEW.follow = false; }
@@ -426,8 +456,8 @@ function frame(now) {
   }
   requestAnimationFrame(frame);
 }
-window.addEventListener('resize', () => { resizeView(); if (S) setupMini(); });
+window.addEventListener('resize', () => { resizeView(); syncTopH(); if (S) { setupMini(); clampCam(); } });
 resizeView();
-syncSpeed(); syncToggles();
+syncSpeed(); syncToggles(); syncTopH();
 openMenu('main');
 requestAnimationFrame(frame);

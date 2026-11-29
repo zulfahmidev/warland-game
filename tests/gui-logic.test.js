@@ -21,11 +21,15 @@ const credited = c.run(`(() => {
 })()`);
 assert(credited, 'arrow without shooter must still credit its faction');
 // panah baru mencatat suku penembak
-c.run('for(let i=0;i<DAY*10*3;i++) simTick(0.1);');
-assert(c.run('S.projectiles.every(p => Number.isInteger(p.sf))'), 'projectiles record shooter faction');
+c.run(`(() => { const a = S.units.find(u => u.f === 0 && !u.dead), t = S.units.find(u => u.f === 1 && !u.dead); a.type = 'pemanah'; a.cd = 0; attack(a, t); })()`);
+assert(c.run('S.projectiles.length > 0 && S.projectiles.every(p => Number.isInteger(p.sf))'), 'projectiles record shooter faction');
 
 // 3) batas ukuran file sebelum dibaca
 assert.strictEqual(c.run('saveFileProblem(1024 * 1024)'), null);
 assert.match(c.run('saveFileProblem(50 * 1024 * 1024)'), /terlalu besar/);
 assert.match(c.run('saveFileProblem(0)'), /kosong/);
+assert.match(c.run('saveFileProblem(25.3 * 1024 * 1024)'), /25\.3 MB/, 'size shown with one decimal');
+// 4) ruang tambahan supaya tepi dunia bisa dibawa keluar dari bawah panel HUD
+assert.deepStrictEqual(P('clampCamPos(0, 0, 1, 800, 600, 1600, 1000, 300, 100)'), [100, 200]);
+assert.deepStrictEqual(P('clampCamPos(9999, 9999, 1, 800, 600, 1600, 1000, 300, 100)'), [1500, 800]);
 console.log('gui-logic OK');

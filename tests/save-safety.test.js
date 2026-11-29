@@ -42,6 +42,9 @@ keepsWorld(edit(o => { o.data.factions[0].campaign = { g: 1, units: 5, state: 'm
   keepsWorld(o, /rusak/, 'unknown terrain byte');
 }
 
+keepsWorld(edit(o => { o.data.projectiles.push({ x: 5, y: 5, tgt: null, dmg: 1, src: null, sf: 50, sp: 1, life: 1 }); }), /rusak/, 'projectile faction out of range');
+keepsWorld(edit(o => { o.data.projectiles.push({ x: 5, y: 5, tgt: null, dmg: 1, src: { f: 50, id: 1, kind: 'x' }, sp: 1, life: 1 }); }), /rusak/, 'projectile source faction out of range');
+
 // 3) nilai berbahaya dinormalkan
 load(edit(o => { o.extra.secAcc = 1e300; o.data.nextId = 3; }));
 assert(B.run('_secAcc >= 0 && _secAcc < 1'), 'secAcc clamped');
