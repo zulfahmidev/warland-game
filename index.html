@@ -93,6 +93,15 @@
   .toast{pointer-events:auto;cursor:pointer;background:rgba(14,19,27,.95);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:8px 12px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.4);animation:tin .25s ease-out;transition:opacity .4s}
   .toast.out{opacity:0}
   @keyframes tin{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+  /* mode sinema & tanpa panel */
+  body.cine #top, body.cine #left, body.cine #right, body.cine #br, body.cine #insp, body.cine #toasts, body.cine #pausedBadge,
+  body.nogui #top, body.nogui #left, body.nogui #right, body.nogui #br, body.nogui #insp, body.nogui #toasts { display:none !important }
+  body.cine #view { cursor:default }
+  #subtitle{position:fixed;left:50%;bottom:7vh;transform:translateX(-50%);z-index:8;max-width:min(860px,calc(100vw - 32px));padding:10px 18px;border-radius:12px;background:rgba(6,10,16,.55);border-left:4px solid var(--accent);color:#fff;font-size:clamp(14px,2vw,20px);font-weight:600;line-height:1.35;text-align:center;text-shadow:0 2px 6px rgba(0,0,0,.8);pointer-events:none;opacity:0;transition:opacity .6s}
+  #subtitle.show{opacity:1}
+  #cineHint{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:8;background:rgba(6,10,16,.7);border:1px solid var(--line);border-radius:999px;padding:6px 6px 6px 14px;display:flex;gap:10px;align-items:center;font-weight:600;opacity:0;transition:opacity .5s;pointer-events:none}
+  #cineHint.show{opacity:1;pointer-events:auto}
+  #cineHint button{background:var(--accent);color:#2a1a00;border:0;border-radius:999px;padding:5px 12px;font-weight:800}
   @media (max-width:1500px){ #top .lbl{display:none} }
   @media (max-width:900px){ .side{width:240px} #right{display:none} }
   @media (max-width:600px){
@@ -120,6 +129,7 @@
   <button class="tbtn" id="bTerr" onclick="VIEW.showTerr=!VIEW.showTerr;syncToggles()" title="Tampilkan wilayah (T)">🗺️<span class="lbl"> Wilayah</span></button>
   <button class="tbtn" id="bLbl" onclick="VIEW.showLabels=!VIEW.showLabels;syncToggles()" title="Label desa">🏷️<span class="lbl"> Label</span></button>
   <button class="tbtn" id="bSnd" onclick="toggleMute()" title="Suara (M)">🔊</button>
+  <button class="tbtn" id="bCine" onclick="toggleCine()" title="Mode sinema: kamera otomatis, layar penuh (C)">🎬<span class="lbl"> Sinema</span></button>
   <button class="tbtn" onclick="openStats()" title="Statistik dunia">📈<span class="lbl"> Statistik</span></button>
   <button class="tbtn" onclick="openMenu()" title="Menu (Esc)">☰ Menu</button>
 </div>
@@ -128,6 +138,8 @@
 <div id="insp" class="hidden"></div>
 <div id="pausedBadge" class="hidden">⏸ Dijeda — tekan Spasi untuk lanjut</div>
 <div id="toasts"></div>
+<div id="subtitle" class="hidden"></div>
+<div id="cineHint" class="hidden">🎬 Mode Sinema — Esc untuk keluar <button onclick="exitCine()">Keluar</button></div>
 <div id="br"><canvas id="mini"></canvas></div>
 <input type="file" id="fileIn" accept=".json,application/json" class="hidden">
 <div id="menu" class="hidden"><div id="menuBody" class="mpanel"></div></div>
@@ -141,6 +153,7 @@
 <script src="js/save.js"></script>
 <script src="js/render.js"></script>
 <script src="js/audio.js"></script>
+<script src="js/director.js"></script>
 <script src="js/ui.js"></script>
 </body>
 </html>

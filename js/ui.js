@@ -10,6 +10,7 @@ function onChronicle() {
   chronDirty = true;
   if (!S || S.trial) return;
   const e = S.log[S.log.length - 1];
+  if (DIR.on) { dirOnChron(e); return; } // mode sinema: kamera yang mendatangi, bukan notifikasi
   if (e && TOAST_RE.test(e.text)) toast(e);
 }
 function toast(e) {
@@ -163,7 +164,7 @@ function syncSpeed() {
 // ---------- Input ----------
 let drag = null;
 function screenToWorld(sx, sy) { return [(sx - SW / 2) / CAM.z + CAM.x, (sy - SH / 2) / CAM.z + CAM.y]; }
-cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, cx: CAM.x, cy: CAM.y, moved: false }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointerdown', e => { if (DIR.on) { showCineHint(2500); return; } drag = { x: e.clientX, y: e.clientY, cx: CAM.x, cy: CAM.y, moved: false }; cv.setPointerCapture(e.pointerId); });
 cv.addEventListener('pointermove', e => {
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -181,7 +182,7 @@ cv.addEventListener('pointerup', e => {
 });
 cv.addEventListener('wheel', e => {
   e.preventDefault();
-  if (!S) return;
+  if (!S || DIR.on) return;
   const [bx, by] = screenToWorld(e.clientX, e.clientY);
   CAM.z = clamp(CAM.z * Math.exp(-e.deltaY * 0.0015), 0.3, 6);
   const [ax, ay] = screenToWorld(e.clientX, e.clientY);
@@ -189,7 +190,8 @@ cv.addEventListener('wheel', e => {
 }, { passive: false });
 function clampCam() {
   if (!S) return;
-  const mobile = SW <= 600, padX = mobile ? 0 : 300, padY = mobile ? SH * 0.3 : $('top').offsetHeight + 10; // panel samping / bar atas / panel bawah HP
+  const hud = !DIR.on && !document.body.classList.contains('nogui'), mobile = SW <= 600; // tanpa panel: tidak perlu ruang tambahan di tepi
+  const padX = !hud || mobile ? 0 : 300, padY = !hud ? 0 : mobile ? SH * 0.3 : $('top').offsetHeight + 10; // panel samping / bar atas / panel bawah HP
   [CAM.x, CAM.y] = clampCamPos(CAM.x, CAM.y, CAM.z, SW, SH, S.w * TS, S.h * TS, padX, padY);
 }
 function pickAt(sx, sy) {
@@ -213,12 +215,16 @@ window.addEventListener('keydown', e => {
   if (k !== 'escape' && ['INPUT', 'SELECT'].includes(e.target.tagName)) return;
   if (k === 'escape') {
     if (!$('modal').classList.contains('hidden')) closeModal();
+    else if (DIR.on) exitCine();
     else if (menuOpen()) { if (menuView !== 'main') openMenu('main'); else closeMenu(); }
     else if (VIEW.sel) selectObj(null);
     else openMenu();
     return;
   }
   if (k === 'm') { toggleMute(); return; }
+  if (DIR.on) { if (k === 'c') exitCine(); else if (k === ' ') { e.preventDefault(); togglePause(); } return; } // sinema: hanya keluar, suara & jeda
+  if (k === 'c' && S && !menuOpen() && $('modal').classList.contains('hidden')) { toggleCine(); return; }
+  if (k === 'h' && S && !menuOpen()) { document.body.classList.toggle('nogui'); return; }
   if (!S || menuOpen() || !$('modal').classList.contains('hidden')) return; // kontrol game hanya saat menonton
   keys[k] = true;
   if (k === ' ') { e.preventDefault(); togglePause(); }
@@ -299,6 +305,7 @@ function renderMenu() {
       <h3>Kontrol</h3>
       <ul class="help"><li>Seret = geser peta · Scroll = zoom · Klik karakter/bangunan = lihat detail</li>
       <li><b>Esc</b> menu · <b>Spasi</b> jeda · <b>1–5</b> kecepatan · <b>F</b> ikuti karakter · <b>T</b> wilayah · <b>M</b> suara · <b>WASD</b> geser</li>
+      <li>🎬 <b>C</b> mode sinema — kamera bergerak sendiri ke kejadian menarik, layar penuh tanpa panel, kronik tampil seperti teks film · <b>H</b> sembunyikan panel</li>
       <li>Klik kartu suku untuk melompat ke desanya; klik kronik atau notifikasi untuk melihat lokasi kejadian.</li>
       <li>Dunia hanya tersimpan lewat <b>Simpan ke File</b> di menu ini.</li></ul>`;
     return;
@@ -377,6 +384,56 @@ function syncTopH() {
 }
 if (typeof ResizeObserver === 'function') new ResizeObserver(syncTopH).observe($('top'));
 
+// ---------- Mode sinema ----------
+let subText = '', subTimer = 0, hintTimer = 0, subShot = null, subAt = 0;
+function toggleCine() { DIR.on ? exitCine() : enterCine(); }
+function enterCine() {
+  if (!S || DIR.on) return;
+  closeModal(); selectObj(null); $('toasts').textContent = '';
+  if (paused) { paused = false; syncSpeed(); }
+  dirReset(); DIR.on = true; subText = ''; subShot = null;
+  document.body.classList.add('cine');
+  $('subtitle').classList.remove('hidden'); $('cineHint').classList.remove('hidden');
+  const el = document.documentElement; DIR.fs = false;
+  if (el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().then(() => { DIR.fs = true; }).catch(() => {});
+  showCineHint(4000);
+}
+function exitCine() {
+  if (!DIR.on) return;
+  DIR.on = false;
+  document.body.classList.remove('cine');
+  $('subtitle').classList.remove('show'); $('subtitle').classList.add('hidden');
+  $('cineHint').classList.remove('show'); $('cineHint').classList.add('hidden');
+  if (DIR.fs && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  DIR.fs = false;
+  syncTopH(); syncSpeed();
+}
+// keluar dari layar penuh lewat browser (Esc ditangkap browser) → keluar juga dari mode sinema
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && DIR.on && DIR.fs) exitCine(); });
+function showCineHint(ms) {
+  $('cineHint').classList.add('show');
+  clearTimeout(hintTimer); hintTimer = setTimeout(() => $('cineHint').classList.remove('show'), ms);
+}
+// satu baris kronik di tengah bawah; berganti dengan memudar
+function updateSubtitle() {
+  const el = $('subtitle'), s = DIR.shot;
+  if (s === subShot && DIR.t - subAt < 4) return; // dalam satu adegan: perbarui paling cepat tiap 4 detik
+  const txt = dirText(s);
+  if (s !== subShot) { subShot = s; subAt = DIR.t; }
+  if (txt === subText) return;
+  subAt = DIR.t;
+  const firstLine = !subText;
+  subText = txt;
+  el.classList.remove('show');
+  clearTimeout(subTimer);
+  subTimer = setTimeout(() => {
+    el.textContent = subText;
+    const f = s && s.f >= 0 ? S.factions[s.f] : null;
+    el.style.borderLeftColor = f ? f.color : 'var(--accent)';
+    if (subText) el.classList.add('show');
+  }, firstLine ? 0 : 450);
+}
+
 // ---------- Simpan / buka file dunia ----------
 const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let pendingSave = null;
@@ -449,12 +506,13 @@ function frame(now) {
     VIEW.alpha = clamp(simAcc / 0.1, 0, 1);
     if (!paused) { if (wall > 1) { spMeasureT = 0; spMeasureSim = 0; } else spMeasureT += wall; } // jeda panjang (tab tersembunyi) → ukur ulang
     if (spMeasureT >= 1) { realSpeed = spMeasureSim / spMeasureT; spMeasureT = 0; spMeasureSim = 0; }
-    const sp = 600 * rdt / CAM.z;
+    if (DIR.on) { dirUpdate(rdt); dirApplyCamera(rdt); updateSubtitle(); }
+    const sp = DIR.on ? 0 : 600 * rdt / CAM.z;
     if (keys['w'] || keys['arrowup']) { CAM.y -= sp; VIEW.follow = false; }
     if (keys['s'] || keys['arrowdown']) { CAM.y += sp; VIEW.follow = false; }
     if (keys['a'] || keys['arrowleft']) { CAM.x -= sp; VIEW.follow = false; }
     if (keys['d'] || keys['arrowright']) { CAM.x += sp; VIEW.follow = false; }
-    if (VIEW.follow && VIEW.sel && !VIEW.sel.dead) {
+    if (!DIR.on && VIEW.follow && VIEW.sel && !VIEW.sel.dead) {
       const s = VIEW.sel;
       const [ix, iy] = s.kind === 'unit' ? interpPos(s.px, s.py, s.x, s.y, VIEW.alpha) : [s.x, s.y];
       let tx = ix * TS, ty = iy * TS;
