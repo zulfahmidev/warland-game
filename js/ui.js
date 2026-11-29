@@ -1,0 +1,375 @@
+'use strict';
+// ===================== UI PENONTON & LOOP UTAMA =====================
+const $ = id => document.getElementById(id);
+let speed = 2, paused = false, chronDirty = true, lastUI = 0, realSpeed = 0;
+const SPEEDS = [1, 2, 4, 8, 16];
+function onChronicle() { chronDirty = true; }
+
+// ---------- Teks status unit ----------
+const RES_NAME = { food: 'makanan', wood: 'kayu', stone: 'batu', gold: 'emas' };
+function taskText(u) {
+  const t = u.tgt;
+  switch (u.state) {
+    case 'idle': return 'Menunggu tugas';
+    case 'wander': return u.type === 'anak' ? 'Bermain di sekitar desa' : 'Berjalan-jalan';
+    case 'toRes': return t && t.res ? `Menuju ${RES_DEF[t.res].name.toLowerCase()}` : 'Mencari sumber daya';
+    case 'harvest': return t ? ({ pohon: 'Menebang pohon', batu: 'Menambang batu', emas: 'Menambang emas', semak: 'Memetik buah beri', ikan: 'Memancing ikan', bangkai: 'Mengolah hasil buruan' })[t.res] || 'Mengumpulkan' : 'Mengumpulkan';
+    case 'toDrop': return `Mengantar ${RES_NAME[u.ctype] || 'barang'} ke gudang`;
+    case 'toBuild': return t ? `Menuju lokasi ${BT[t.type].name}` : 'Menuju lokasi pembangunan';
+    case 'build': return t ? (t.done ? `Memperbaiki ${BT[t.type].name}` : `Membangun ${BT[t.type].name}`) : 'Membangun';
+    case 'toFarm': return 'Menuju ladang';
+    case 'farm': return 'Bertani di ladang';
+    case 'hunt': return 'Berburu rusa';
+    case 'toEat': return 'Pergi makan';
+    case 'toSleep': return 'Pulang untuk tidur';
+    case 'sleep': return u.hidden ? 'Tidur di rumah' : 'Tidur di luar';
+    case 'flee': return 'Mengungsi dari musuh!';
+    case 'hide': return 'Berlindung di dalam bangunan';
+    case 'fight': return 'Melawan musuh!';
+    case 'engage': return t ? (t.kind === 'bld' ? `Menyerang ${BT[t.type].name} ${S.factions[t.f].name}` : `Bertempur melawan ${UT[t.type].name} ${t.f >= 0 ? S.factions[t.f].name : ''}`) : 'Bertempur';
+    case 'retreat': return 'Mundur untuk memulihkan diri';
+    case 'rally': return 'Berkumpul untuk penyerangan';
+    case 'march': { const f = S.factions[u.f]; return f.campaign ? `Berbaris menyerbu ${S.factions[f.campaign.g].name}` : 'Berbaris'; }
+    case 'defend': return 'Bergegas mempertahankan desa';
+    case 'guard': return u.type === 'kepala' ? 'Memimpin dari balai desa' : 'Berjaga';
+    case 'patrol': return 'Berpatroli';
+  }
+  return u.state;
+}
+const JOB_NAME = { food: 'Pencari pangan', wood: 'Penebang kayu', stone: 'Penambang batu', gold: 'Penambang emas', build: 'Tukang bangunan' };
+function persLabel(p) {
+  const out = [];
+  if (p.agg > 0.7) out.push('Agresif'); else if (p.agg < 0.4) out.push('Cinta damai');
+  if (p.def > 0.75) out.push('Defensif');
+  if (p.exp > 0.75) out.push('Ekspansif');
+  if (p.ind > 0.75) out.push('Pekerja keras');
+  return out.join(' · ') || 'Seimbang';
+}
+
+// ---------- Panel ----------
+function fmt(n) { n = Math.floor(n); return n >= 10000 ? (n / 1000).toFixed(0) + 'rb' : n >= 1000 ? (n / 1000).toFixed(1) + 'rb' : String(n); }
+function updateTop() {
+  const h = hourOf(), hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+  const wIcon = { cerah: isNight() ? '🌙' : '☀️', hujan: '🌧️', salju: '🌨️' }[S.weather.type];
+  $('tTime').textContent = `Tahun ${yearNum()} · Hari ${dayNum()} · ${SEASON_ICON[seasonIdx()]} ${SEASONS[seasonIdx()]} · ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wIcon}`;
+  $('tPop').textContent = `👥 ${S.units.filter(u => u.f >= 0).length} jiwa · 🏘️ ${S.factions.filter(f => f.alive).length} suku · ⏩ ${paused ? 'jeda' : realSpeed.toFixed(1) + '×'}`;
+}
+function updateFactions() {
+  const fs = S.factions.slice().sort((a, b) => (b.alive - a.alive) || ((b.pop || 0) - (a.pop || 0)));
+  $('facList').innerHTML = fs.map(f => {
+    if (!f.alive) return `<div class="fc dead"><div class="fh"><span class="sw" style="background:${f.color}"></span><b>${f.name}</b></div><div class="mode">💀 Telah musnah · puncak ${f.stats.maxPop} jiwa</div></div>`;
+    const m = f.m || { sold: [], pop: 0 };
+    const wars = S.factions.filter(g => g.alive && f.war[g.id]), allies = S.factions.filter(g => g.alive && f.allies[g.id]);
+    const rel = (wars.length ? wars.map(g => `<span class="tag war" style="border-color:${g.color}">⚔️ ${g.name}</span>`).join('') : '') + (allies.length ? allies.map(g => `<span class="tag ally" style="border-color:${g.color}">🤝 ${g.name}</span>`).join('') : '');
+    const res = AGES[f.age + 1] && f.research ? `<div class="bar"><i style="width:${(1 - f.research.t / f.research.total) * 100}%"></i></div>` : '';
+    return `<div class="fc${VIEW.focusF === f.id ? ' on' : ''}" onclick="focusFaction(${f.id})">
+      <div class="fh"><span class="sw" style="background:${f.color}"></span><b>${f.name}</b><span class="age">${AGES[f.age].name}</span></div>
+      <div class="mode">${f.mode}</div>${res}
+      <div class="st">👥 ${f.pop || 0}/${f.popCap} · ⚔️ ${m.sold.length} · 🏠 ${S.buildings.filter(b => b.f === f.id && !BT[b.type].wall).length} · 🗺️ ${f.area || 0}</div>
+      <div class="rs">🍖${fmt(f.res.food)} 🪵${fmt(f.res.wood)} 🪨${fmt(f.res.stone)} 🪙${fmt(f.res.gold)}</div>
+      ${rel ? `<div class="rel">${rel}</div>` : ''}
+      <div class="pers">${persLabel(f.pers)}</div></div>`;
+  }).join('');
+}
+function updateChron() {
+  if (!chronDirty) return;
+  chronDirty = false;
+  const items = S.log.slice(-80).reverse();
+  $('chron').innerHTML = items.map((e, k) => {
+    const f = e.f >= 0 ? S.factions[e.f] : null;
+    return `<div class="ev${e.x >= 0 ? ' link' : ''}" ${e.x >= 0 ? `onclick="jumpTo(${e.x},${e.y})"` : ''} style="border-left-color:${f ? f.color : '#666'}"><span class="d">H${Math.floor(e.t / DAY) + 1}</span> ${e.text}</div>`;
+  }).join('');
+}
+function updateInspector() {
+  const el = $('insp'), s = VIEW.sel;
+  if (!s || s.dead || (s.kind === 'unit' && !S.byId.has(s.id)) || (s.kind === 'bld' && !S.byId.has(s.id)) || (s.kind === 'res' && s.dead)) {
+    if (s && s.kind === 'unit' && s.dead && !el.classList.contains('hidden')) el.innerHTML = `<div class="ih"><b>${s.name || UT[s.type].name}</b> telah tiada. 🕯️</div><button onclick="selectObj(null)">Tutup</button>`;
+    else { el.classList.add('hidden'); VIEW.sel = null; VIEW.follow = false; }
+    return;
+  }
+  el.classList.remove('hidden');
+  if (s.kind === 'unit') {
+    const f = s.f >= 0 ? S.factions[s.f] : null, U = UT[s.type];
+    const role = s.type === 'warga' && s.job ? JOB_NAME[s.job] : U.name;
+    const ageDays = ((S.t - s.born) / DAY).toFixed(1);
+    el.innerHTML = `<div class="ihead"><canvas id="insSpr" width="48" height="48"></canvas><div>
+      <b>${s.name || U.name}</b> ${s.f >= 0 ? `<span class="muted">${s.female ? '♀' : '♂'} · hidup ${ageDays} hari</span>` : ''}<br>
+      ${f ? `<span style="color:${f.color}">■</span> ${f.name} · ` : ''}<b>${role}</b>${s.type === 'kepala' ? ' 👑' : ''}</div></div>
+      <div class="task">📌 ${taskText(s)}</div>
+      <div class="bars"><span>❤️</span><div class="bar"><i style="width:${s.hp / s.maxhp * 100}%;background:#5fd36e"></i></div>${s.f >= 0 ? `<span>🍖</span><div class="bar"><i style="width:${s.hunger}%;background:#e8a040"></i></div>` : ''}</div>
+      <div class="muted small">${s.carry > 0 ? `Membawa ${Math.floor(s.carry)} ${RES_ICON[s.ctype]} · ` : ''}${U.dmg ? `⚔️ ${U.dmg} · 🛡️ ${U.armor}` : ''}${s.kills ? ` · 🏆 ${s.kills} kemenangan` : ''}</div>
+      <div class="acts"><button onclick="toggleFollow()">${VIEW.follow ? '⏹ Berhenti ikuti' : '🎥 Ikuti'}</button><button onclick="selectObj(null)">✖</button></div>`;
+    const c = $('insSpr'), x = c.getContext('2d'), spr = unitSprite(s.type, f ? f.color : '#888', s.v, false);
+    x.imageSmoothingEnabled = false; x.clearRect(0, 0, 48, 48);
+    const sc = Math.floor(40 / Math.max(spr.width, spr.height));
+    x.drawImage(spr, (48 - spr.width * sc) / 2, (48 - spr.height * sc) / 2, spr.width * sc, spr.height * sc);
+  } else if (s.kind === 'bld') {
+    const f = S.factions[s.f], D = BT[s.type];
+    let extra = '';
+    if (!s.done) extra = `🏗️ Sedang dibangun ${Math.floor(s.prog / D.time * 100)}%`;
+    else if (s.queue.length) extra = `🎖️ Melatih: ${s.queue.map(q => UT[q.type].name).join(', ')}`;
+    else if (D.farm) { const w = s.worker && S.byId.get(s.worker); extra = w ? `👩‍🌾 Digarap oleh ${w.name}` : seasonIdx() === 3 ? '❄️ Tidak bisa ditanami saat musim dingin' : 'Belum ada petani'; }
+    else if (D.pop) { const n = S.units.filter(u => u.home === s.id).length; extra = `🛏️ ${n} penghuni`; }
+    if (D.shoot) extra += (extra ? ' · ' : '') + `🏹 Menembak musuh dalam jarak ${D.shoot.r} petak`;
+    el.innerHTML = `<div class="ih"><span style="color:${f.color}">■</span> <b>${D.name}${s.stone ? ' (batu)' : ''}</b> · ${f.name}</div>
+      <div class="bars"><span>🧱</span><div class="bar"><i style="width:${s.hp / s.maxhp * 100}%;background:#5fd36e"></i></div><span class="small">${Math.floor(s.hp)}/${s.maxhp}</span></div>
+      <div class="muted small">${extra}</div><div class="acts"><button onclick="selectObj(null)">✖</button></div>`;
+  } else {
+    el.innerHTML = `<div class="ih"><b>${RES_DEF[s.res].name}</b> · tersisa ${Math.floor(s.amt)} ${RES_ICON[s.rtype]}</div><div class="muted small">${s.claims} pekerja sedang memanfaatkan</div><div class="acts"><button onclick="selectObj(null)">✖</button></div>`;
+  }
+}
+function focusFaction(id) { const f = S.factions[id]; VIEW.focusF = id; VIEW.follow = false; CAM.x = f.home.x * TS; CAM.y = f.home.y * TS; updateFactions(); }
+function jumpTo(x, y) { VIEW.follow = false; CAM.x = x * TS; CAM.y = y * TS; if (CAM.z < 1.5) CAM.z = 2; }
+function selectObj(o) { VIEW.sel = o; if (!o) VIEW.follow = false; updateInspector(); }
+function toggleFollow() { VIEW.follow = !VIEW.follow; updateInspector(); }
+
+// ---------- Kontrol kecepatan ----------
+function setSpeed(s) { speed = s; paused = false; syncSpeed(); }
+function togglePause() { paused = !paused; syncSpeed(); }
+function syncSpeed() {
+  $('bPause').textContent = paused ? '▶' : '⏸';
+  document.querySelectorAll('[data-sp]').forEach(b => b.classList.toggle('on', !paused && +b.dataset.sp === speed));
+}
+
+// ---------- Input ----------
+let drag = null;
+function screenToWorld(sx, sy) { return [(sx - SW / 2) / CAM.z + CAM.x, (sy - SH / 2) / CAM.z + CAM.y]; }
+cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, cx: CAM.x, cy: CAM.y, moved: false }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) > 6) { drag.moved = true; VIEW.follow = false; }
+  if (drag.moved) { CAM.x = drag.cx - dx / CAM.z; CAM.y = drag.cy - dy / CAM.z; clampCam(); }
+});
+cv.addEventListener('pointerup', e => {
+  if (drag && !drag.moved && S) pickAt(e.clientX, e.clientY);
+  drag = null;
+});
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const [bx, by] = screenToWorld(e.clientX, e.clientY);
+  CAM.z = clamp(CAM.z * Math.exp(-e.deltaY * 0.0015), 0.3, 6);
+  const [ax, ay] = screenToWorld(e.clientX, e.clientY);
+  CAM.x += bx - ax; CAM.y += by - ay; clampCam();
+}, { passive: false });
+function clampCam() { CAM.x = clamp(CAM.x, 0, S.w * TS); CAM.y = clamp(CAM.y, 0, S.h * TS); }
+function pickAt(sx, sy) {
+  const [wx, wy] = screenToWorld(sx, sy);
+  let best = null, bd = (10 / Math.max(1, CAM.z * 0.6)) ** 2 + 30;
+  for (const u of S.units) {
+    if (u.hidden || u.dead) continue;
+    const d = dist2(u.x * TS, u.y * TS - 5, wx, wy);
+    if (d < bd) { bd = d; best = u; }
+  }
+  if (!best) {
+    const tx = Math.floor(wx / TS), ty = Math.floor(wy / TS);
+    for (const b of S.buildings) { const ex = (BLD_EXTRA[b.type] || 0) / TS; if (wx / TS >= b.x && wx / TS < b.x + b.w && wy / TS >= b.y - ex && wy / TS < b.y + b.h) { best = b; break; } }
+    if (!best && inB(tx, ty)) { const id = S.block[tI(tx, ty)]; const e = id >= 0 ? S.byId.get(id) : null; if (e && e.kind === 'res') best = e; else best = S.resources.find(r => r.res === 'bangkai' && r.x === tx && r.y === ty) || null; }
+  }
+  selectObj(best);
+}
+const keys = {};
+window.addEventListener('keydown', e => {
+  if (['INPUT', 'SELECT'].includes(e.target.tagName)) return;
+  const k = e.key.toLowerCase(); keys[k] = true;
+  if (k === ' ') { e.preventDefault(); togglePause(); }
+  else if (k >= '1' && k <= '5') setSpeed(SPEEDS[+k - 1]);
+  else if (k === 'f' && VIEW.sel && VIEW.sel.kind === 'unit') toggleFollow();
+  else if (k === 'escape') { selectObj(null); closeModal(); }
+  else if (k === '+' || k === '=') CAM.z = clamp(CAM.z * 1.2, 0.3, 6);
+  else if (k === '-') CAM.z = clamp(CAM.z / 1.2, 0.3, 6);
+  else if (k === 't') { VIEW.showTerr = !VIEW.showTerr; syncToggles(); }
+  else if (k === 'm') toggleMute();
+});
+window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+(function () {
+  let down = false;
+  const go = e => { const r = mini.getBoundingClientRect(); CAM.x = (e.clientX - r.left) / r.width * S.w * TS; CAM.y = (e.clientY - r.top) / r.height * S.h * TS; VIEW.follow = false; };
+  mini.addEventListener('pointerdown', e => { down = true; mini.setPointerCapture(e.pointerId); go(e); });
+  mini.addEventListener('pointermove', e => { if (down) go(e); });
+  mini.addEventListener('pointerup', () => { down = false; });
+})();
+function syncToggles() { $('bTerr').classList.toggle('on', VIEW.showTerr); $('bLbl').classList.toggle('on', VIEW.showLabels); syncSoundBtn(); }
+function togglePanel(id) { $(id).classList.toggle('collapsed'); }
+
+// ---------- Modal ----------
+function showModal(html) { $('modalBody').innerHTML = '<button class="x" onclick="closeModal()">✕</button>' + html; $('modal').classList.remove('hidden'); }
+function closeModal() { $('modal').classList.add('hidden'); }
+function openNewWorld() {
+  showModal(`<h2>🌱 Ciptakan Dunia Baru</h2>
+    <div class="form">
+      <label>Jumlah suku <select id="oF">${[2, 3, 4, 5, 6, 7, 8].map(n => `<option ${n === 5 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label>Ukuran dunia <select id="oS"><option value="120x84">Kecil</option><option value="160x110" selected>Sedang</option><option value="210x140">Besar</option></select></label>
+      <label>Warga awal <select id="oV">${[6, 8, 10, 12].map(n => `<option ${n === 8 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label>Seed (angka acak) <input id="oSeed" value="${Math.floor(Math.random() * 1e6)}"></label>
+    </div>
+    <p class="muted small">⚠️ Dunia yang sedang berjalan akan hilang kalau belum diunduh (💾 Dunia).</p>
+    <button class="btn" onclick="startFromModal()">🌍 Ciptakan & Tonton</button>`);
+}
+function startFromModal() {
+  const [w, h] = $('oS').value.split('x').map(Number);
+  startWorld({ factions: +$('oF').value, w, h, villagers: +$('oV').value, seed: (+$('oSeed').value || Math.floor(Math.random() * 1e6)) });
+  closeModal();
+}
+function openHelp() {
+  showModal(`<h2>🌍 Dunia Suku — Simulasi Peradaban</h2>
+    <p>Kamu adalah <b>pengamat</b>. Setiap suku dikendalikan oleh AI: mereka mengumpulkan makanan, kayu, batu & emas, membangun rumah, ladang, gudang, barak, menara, tembok dan benteng, memasuki zaman baru, berdiplomasi, bersekutu, dan berperang memperebutkan wilayah.</p>
+    <ul class="help">
+      <li>🧠 <b>Otak suku</b> menilai kebutuhan (pangan, rumah, pertahanan, militer) dan kepribadiannya (agresif, defensif, ekspansif, pekerja keras).</li>
+      <li>🧍 <b>Setiap warga</b> punya nama, rasa lapar, jadwal tidur, pekerjaan, dan akan mengungsi bila diserang.</li>
+      <li>🌸☀️🍂❄️ <b>Musim</b>: ladang berhenti di musim dingin — suku yang tidak menimbun makanan akan kelaparan.</li>
+      <li>⚔️ <b>Perang</b>: pasukan berkumpul, berbaris, menjebol tembok, dan mundur bila kalah. Suku yang kehilangan segalanya akan ditaklukkan.</li>
+      <li>🏕️ Kadang <b>suku pengembara baru</b> datang mengisi tanah kosong.</li>
+      <li>🔊 <b>Suara</b>: dengar pertempuran & pekerjaan yang sedang terlihat di layar (makin dekat zoom makin jelas), peristiwa besar, serta suasana alam.</li>
+    </ul>
+    <h3>Kontrol</h3>
+    <ul class="help"><li>Seret = geser peta · Scroll = zoom · Klik karakter/bangunan = lihat detail</li>
+    <li><b>Spasi</b> jeda · <b>1–5</b> kecepatan · <b>F</b> ikuti karakter · <b>T</b> tampilkan wilayah · <b>M</b> suara · <b>WASD</b> geser</li>
+    <li>Klik kartu suku untuk melompat ke desanya, klik kronik untuk melihat lokasi kejadian.</li>
+    <li><b>💾 Dunia</b> = unduh dunia sebagai file, atau buka file untuk melanjutkannya nanti.</li></ul>
+    <button class="btn" onclick="closeModal()">▶ Mulai Menonton</button> <button class="btn alt" onclick="openNewWorld()">🌱 Atur Dunia Baru</button>`);
+}
+function openStats() {
+  const fs = S.factions;
+  showModal(`<h2>📈 Statistik Dunia</h2><canvas id="chart" width="900" height="320"></canvas>
+    <div class="legend">${fs.map(f => `<span><i style="background:${f.color}"></i>${f.name}</span>`).join('')}</div>
+    <table class="tbl"><tr><th>Suku</th><th>Status</th><th>Penduduk</th><th>Puncak</th><th>Zaman</th><th>Wilayah</th><th>Bangunan</th><th>Kemenangan</th><th>Kematian</th></tr>
+    ${fs.map(f => `<tr><td><span class="sw" style="background:${f.color}"></span>${f.name}</td><td>${f.alive ? (S.factions.some(g => g.alive && f.war[g.id]) ? '⚔️ Perang' : '🕊️ Damai') : '💀 Musnah'}</td><td>${f.alive ? f.pop : 0}</td><td>${f.stats.maxPop}</td><td>${AGES[f.age].name}</td><td>${f.alive ? f.area : 0}</td><td>${f.stats.built}</td><td>${f.stats.kills}</td><td>${f.stats.died}</td></tr>`).join('')}</table>`);
+  const c = $('chart'), x = c.getContext('2d'), H = S.history;
+  const w = c.width, h = c.height, pad = 34;
+  x.fillStyle = '#0f141c'; x.fillRect(0, 0, w, h);
+  if (H.length < 2) { x.fillStyle = '#aaa'; x.fillText('Data belum cukup — tunggu sebentar.', 20, 30); return; }
+  let max = 10; for (const r of H) for (const v of r.p) max = Math.max(max, v);
+  x.strokeStyle = '#2a3340'; x.fillStyle = '#7d8896'; x.font = '11px system-ui';
+  for (let k = 0; k <= 4; k++) { const y = h - pad - (h - 2 * pad) * k / 4; x.beginPath(); x.moveTo(pad, y); x.lineTo(w - 10, y); x.stroke(); x.fillText(Math.round(max * k / 4), 4, y + 4); }
+  const t0 = H[0].t, t1 = H[H.length - 1].t;
+  for (let d = Math.ceil(t0 / DAY / 10) * 10; d * DAY <= t1; d += 10) { const X = pad + (w - pad - 10) * (d * DAY - t0) / (t1 - t0 || 1); x.fillText('H' + d, X - 8, h - 12); }
+  fs.forEach((f, k) => {
+    x.strokeStyle = f.color; x.lineWidth = 2; x.beginPath();
+    H.forEach((r, i) => { const v = r.p[k] || 0, X = pad + (w - pad - 10) * (r.t - t0) / (t1 - t0 || 1), Y = h - pad - (h - 2 * pad) * v / max; i ? x.lineTo(X, Y) : x.moveTo(X, Y); });
+    x.stroke();
+  });
+}
+
+// ---------- Mulai dunia ----------
+function startWorld(opts) {
+  selectObj(null);
+  createWorld(opts);
+  afterWorldReady();
+}
+// bagian bersama setelah dunia dibuat atau dimuat dari file
+function afterWorldReady(cam) {
+  selectObj(null); VIEW.follow = false;
+  SPR_CACHE.forEach((v, k) => { if (k.startsWith('u|') || k.startsWith('b|')) SPR_CACHE.delete(k); });
+  buildTerrain(); setupMini();
+  simAcc = 0;
+  if (cam && Number.isFinite(cam.x) && Number.isFinite(cam.y) && Number.isFinite(cam.z)) { CAM.x = cam.x; CAM.y = cam.y; CAM.z = clamp(cam.z, 0.3, 6); VIEW.focusF = null; }
+  else {
+    const f = S.factions[Math.floor(Math.random() * S.factions.length)];
+    CAM.x = f.home.x * TS; CAM.y = f.home.y * TS + 20; CAM.z = 2.4;
+    VIEW.focusF = f.id;
+  }
+  clampCam();
+  chronDirty = true;
+  updateFactions(); updateChron(); updateTop();
+}
+
+// ---------- Simpan / buka file dunia ----------
+const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let pendingSave = null;
+function openSaveMenu() {
+  showModal(`<h2>💾 File Dunia</h2>
+    <p>Dunia hanya tersimpan kalau kamu mengunduhnya sebagai file. Buka file itu kapan saja — di komputer ini atau komputer lain — untuk melanjutkan.</p>
+    <button class="btn" onclick="downloadWorld()">⬇️ Unduh file</button>
+    <button class="btn alt" onclick="$('fileIn').click()">⬆️ Buka file</button>`);
+}
+function downloadWorld() {
+  const text = serializeWorld({ cam: { x: CAM.x, y: CAM.y, z: CAM.z }, speed });
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = `dunia-suku-tahun${yearNum()}-hari${dayNum()}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showModal(`<h2>💾 File Dunia</h2><p>✅ Dunia diunduh sebagai <b>${a.download}</b> (${(text.length / 1048576).toFixed(1)} MB).</p><button class="btn" onclick="closeModal()">OK</button>`);
+}
+function loadSaveText(text) {
+  try { pendingSave = parseSave(text); }
+  catch (e) { pendingSave = null; showModal(`<h2>💾 File Dunia</h2><p>❌ ${escHtml(e.message)}</p><p class="muted small">Dunia yang sedang berjalan tidak berubah.</p><button class="btn" onclick="closeModal()">OK</button>`); return; }
+  const m = pendingSave.meta;
+  showModal(`<h2>💾 Muat Dunia?</h2>
+    <p>Tahun ${m.year} · Hari ${m.day} · ${m.factions} suku · ${m.pop} jiwa</p>
+    <p class="muted small">Dunia yang sedang berjalan akan diganti. Unduh dulu kalau ingin menyimpannya.</p>
+    <button class="btn" onclick="confirmLoadSave()">📂 Muat</button> <button class="btn alt" onclick="pendingSave=null;closeModal()">Batal</button>`);
+}
+function confirmLoadSave() {
+  if (!pendingSave) return;
+  const oldS = S, oldSec = _secAcc, oldCam = { x: CAM.x, y: CAM.y, z: CAM.z };
+  try {
+    const extra = applySave(pendingSave);
+    pendingSave = null;
+    try { afterWorldReady(extra.cam); }
+    catch (e) { S = oldS; _secAcc = oldSec; afterWorldReady(oldCam); throw e; } // kembalikan dunia lama seutuhnya
+    if (SPEEDS.includes(extra.speed)) speed = extra.speed;
+    syncSpeed();
+    chron('💾 Dunia dimuat dari file.');
+    closeModal();
+  } catch (e) {
+    pendingSave = null;
+    showModal(`<h2>💾 File Dunia</h2><p>❌ ${escHtml(e.message)}</p><p class="muted small">Dunia yang sedang berjalan tidak berubah.</p><button class="btn" onclick="closeModal()">OK</button>`);
+  }
+}
+$('fileIn').addEventListener('change', e => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = ''; // supaya file yang sama bisa dipilih lagi
+  if (!file) return;
+  const rd = new FileReader();
+  rd.onload = () => loadSaveText(String(rd.result));
+  rd.onerror = () => loadSaveText('');
+  rd.readAsText(file);
+});
+
+// ---------- Loop ----------
+let lastT = performance.now(), simAcc = 0, spMeasureT = 0, spMeasureSim = 0;
+function frame(now) {
+  const rdt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+  if (S) {
+    if (!paused) {
+      simAcc += rdt * speed;
+      const t0 = performance.now();
+      let n = 0;
+      try { while (simAcc >= 0.1 && performance.now() - t0 < 14) { simTick(0.1); simAcc -= 0.1; n++; spMeasureSim += 0.1; } }
+      catch (e) { // jangan biarkan loop mati: jeda & beri tahu
+        console.error(e); paused = true; simAcc = 0; syncSpeed();
+        showModal(`<h2>⚠️ Simulasi berhenti</h2><p>Terjadi kesalahan: ${escHtml(e.message)}</p><p class="muted small">Dunia dijeda. Kamu bisa mengunduhnya (💾 Dunia) atau membuat dunia baru.</p><button class="btn" onclick="closeModal()">OK</button>`);
+      }
+      if (simAcc > 1) simAcc = 1;
+    }
+    VIEW.alpha = clamp(simAcc / 0.1, 0, 1);
+    spMeasureT += rdt;
+    if (spMeasureT >= 1) { realSpeed = spMeasureSim / spMeasureT; spMeasureT = 0; spMeasureSim = 0; }
+    const sp = 600 * rdt / CAM.z;
+    if (keys['w'] || keys['arrowup']) { CAM.y -= sp; VIEW.follow = false; }
+    if (keys['s'] || keys['arrowdown']) { CAM.y += sp; VIEW.follow = false; }
+    if (keys['a'] || keys['arrowleft']) { CAM.x -= sp; VIEW.follow = false; }
+    if (keys['d'] || keys['arrowright']) { CAM.x += sp; VIEW.follow = false; }
+    if (VIEW.follow && VIEW.sel && !VIEW.sel.dead) {
+      const s = VIEW.sel;
+      const [ix, iy] = s.kind === 'unit' ? interpPos(s.px, s.py, s.x, s.y, VIEW.alpha) : [s.x, s.y];
+      let tx = ix * TS, ty = iy * TS;
+      if (s.kind === 'unit' && s.hidden && s.inside) { const b = S.byId.get(s.inside); if (b) { tx = (b.x + b.w / 2) * TS; ty = (b.y + b.h / 2) * TS; } }
+      CAM.x += (tx - CAM.x) * Math.min(1, rdt * 6); CAM.y += (ty - CAM.y) * Math.min(1, rdt * 6);
+    }
+    clampCam();
+    render(rdt);
+    audioUpdate(rdt);
+    if (now - lastUI > 250) { lastUI = now; updateTop(); updateFactions(); updateChron(); updateInspector(); drawMini(); }
+  }
+  requestAnimationFrame(frame);
+}
+window.addEventListener('resize', () => { resizeView(); if (S) setupMini(); });
+resizeView();
+syncSpeed(); syncToggles();
+startWorld({ factions: 5, w: 160, h: 110, villagers: 8, seed: Math.floor(Math.random() * 1e6) });
+openHelp();
+requestAnimationFrame(frame);

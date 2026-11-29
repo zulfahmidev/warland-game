@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Dunia Suku — Simulasi Peradaban AI</title>
+<style>
+  :root{ --panel:rgba(14,19,27,.88); --line:rgba(255,255,255,.09); --ink:#eef2f7; --muted:#97a3b3; --accent:#f0b340; }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b1622;color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:13px}
+  #view{position:fixed;inset:0;display:block;touch-action:none;cursor:grab}
+  #view:active{cursor:grabbing}
+  .hidden{display:none !important}
+  .muted{color:var(--muted)} .small{font-size:12px}
+  button{font:inherit;color:inherit;cursor:pointer}
+  #top{position:fixed;top:0;left:0;right:0;display:flex;gap:8px;align-items:center;padding:7px 10px;background:linear-gradient(180deg,rgba(8,12,18,.95),rgba(8,12,18,.55));z-index:5;flex-wrap:wrap}
+  #top .title{font-weight:800;font-size:15px;margin-right:4px}
+  .pill{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:5px 11px;white-space:nowrap;font-weight:600}
+  #top .sp{flex:1}
+  .grp{display:flex;gap:3px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px}
+  .grp button,.tbtn{background:transparent;border:0;border-radius:999px;padding:4px 10px;font-weight:700}
+  .grp button.on{background:var(--accent);color:#2a1a00}
+  .tbtn{background:var(--panel);border:1px solid var(--line)}
+  .tbtn.on{border-color:var(--accent);color:var(--accent)}
+  .side{position:fixed;top:52px;bottom:10px;width:290px;background:var(--panel);border:1px solid var(--line);border-radius:14px;z-index:4;display:flex;flex-direction:column;overflow:hidden}
+  .side h3{margin:0;padding:10px 12px;font-size:13px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);cursor:pointer;user-select:none}
+  .side .body{overflow:auto;padding:8px;flex:1}
+  .side.collapsed{bottom:auto} .side.collapsed .body{display:none}
+  #left{left:10px} #right{right:10px;bottom:auto;max-height:calc(100vh - 230px)}
+  .fc{background:rgba(255,255,255,.035);border:1px solid var(--line);border-radius:10px;padding:8px 9px;margin-bottom:6px;cursor:pointer}
+  .fc:hover{background:rgba(255,255,255,.07)} .fc.on{border-color:rgba(240,179,64,.6)}
+  .fc.dead{opacity:.45;cursor:default}
+  .fh{display:flex;align-items:center;gap:6px} .fh b{flex:1}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid rgba(255,255,255,.5);flex:none;margin-right:4px;vertical-align:middle}
+  .age{font-size:11px;color:var(--accent);white-space:nowrap}
+  .mode{font-size:12px;color:#cfd8e3;margin:3px 0}
+  .st,.rs{font-size:12px;color:var(--muted)}
+  .rel{margin-top:4px;display:flex;flex-wrap:wrap;gap:3px}
+  .tag{font-size:11px;border:1px solid;border-radius:999px;padding:1px 6px}
+  .tag.war{background:rgba(220,60,50,.15)} .tag.ally{background:rgba(80,180,120,.12)}
+  .pers{font-size:11px;color:#7f8b9b;margin-top:3px;font-style:italic}
+  .bar{height:5px;background:rgba(255,255,255,.12);border-radius:4px;overflow:hidden;margin:3px 0;flex:1}
+  .bar i{display:block;height:100%;background:var(--accent);border-radius:4px}
+  .ev{font-size:12px;padding:6px 8px;border-left:3px solid #666;margin-bottom:4px;background:rgba(255,255,255,.03);border-radius:0 8px 8px 0;line-height:1.35}
+  .ev.link{cursor:pointer} .ev.link:hover{background:rgba(255,255,255,.08)}
+  .ev .d{color:var(--muted);font-size:11px;margin-right:2px}
+  #insp{position:fixed;left:50%;transform:translateX(-50%);bottom:10px;width:380px;max-width:calc(100vw - 20px);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px;z-index:6;display:flex;flex-direction:column;gap:5px}
+  .ihead{display:flex;gap:10px;align-items:center}
+  #insSpr{background:rgba(255,255,255,.06);border-radius:10px;image-rendering:pixelated;flex:none}
+  .task{font-weight:600}
+  .bars{display:flex;align-items:center;gap:6px}
+  .acts{display:flex;gap:6px}
+  .acts button{background:#222b38;border:1px solid var(--line);border-radius:8px;padding:5px 10px}
+  .acts button:hover{background:#2e3a4b}
+  #br{position:fixed;right:10px;bottom:10px;z-index:4}
+  #mini{display:block;border:1px solid var(--line);border-radius:10px;cursor:crosshair;image-rendering:pixelated;background:#0b1622}
+  #modal{position:fixed;inset:0;background:rgba(3,6,10,.7);display:flex;align-items:center;justify-content:center;z-index:10;padding:14px}
+  .panel{position:relative;background:#121821;border:1px solid var(--line);border-radius:16px;padding:20px 22px;max-width:960px;width:100%;max-height:100%;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.6);font-size:14px;line-height:1.5}
+  .panel h2{margin:0 0 8px} .panel h3{margin:12px 0 4px;color:var(--accent)}
+  .x{position:absolute;top:10px;right:12px;background:transparent;border:0;font-size:18px;color:var(--muted)}
+  .btn{background:var(--accent);color:#2a1a00;border:0;border-radius:10px;padding:10px 16px;font-weight:800;margin:8px 6px 0 0}
+  .btn.alt{background:#253041;color:var(--ink);border:1px solid var(--line)}
+  ul.help{margin:6px 0;padding-left:18px}
+  .form{display:flex;gap:14px;flex-wrap:wrap;margin:12px 0}
+  .form label{display:flex;flex-direction:column;gap:4px;font-weight:600}
+  select,input{background:#1d2532;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit}
+  #chart{width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}
+  .legend{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0;font-size:12px}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
+  .tbl{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
+  .tbl th,.tbl td{padding:6px 7px;border-bottom:1px solid var(--line);text-align:left}
+  .tbl th{color:var(--muted);font-weight:600;font-size:12px}
+  @media (max-width:900px){ .side{width:240px} #right{display:none} }
+  @media (max-width:600px){ #left{top:auto;bottom:10px;max-height:40vh;width:calc(100vw - 20px)} #left.collapsed{bottom:10px} #br{bottom:auto;top:96px} #insp{bottom:auto;top:96px} #top .title{display:none} }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="top">
+  <span class="title">🌍 Dunia Suku</span>
+  <span class="pill" id="tTime">—</span>
+  <span class="pill" id="tPop">—</span>
+  <span class="sp"></span>
+  <div class="grp">
+    <button id="bPause" onclick="togglePause()" title="Jeda (Spasi)">⏸</button>
+    <button data-sp="1" onclick="setSpeed(1)">1×</button>
+    <button data-sp="2" onclick="setSpeed(2)">2×</button>
+    <button data-sp="4" onclick="setSpeed(4)">4×</button>
+    <button data-sp="8" onclick="setSpeed(8)">8×</button>
+    <button data-sp="16" onclick="setSpeed(16)">16×</button>
+  </div>
+  <button class="tbtn" id="bTerr" onclick="VIEW.showTerr=!VIEW.showTerr;syncToggles()" title="Tampilkan wilayah (T)">🗺️ Wilayah</button>
+  <button class="tbtn" id="bLbl" onclick="VIEW.showLabels=!VIEW.showLabels;syncToggles()">🏷️ Label</button>
+  <button class="tbtn" id="bSnd" onclick="toggleMute()" title="Suara (M)">🔊</button>
+  <button class="tbtn" onclick="openStats()">📈 Statistik</button>
+  <button class="tbtn" onclick="openNewWorld()">🌱 Dunia Baru</button>
+  <button class="tbtn" onclick="openSaveMenu()" title="Unduh / buka file dunia">💾 Dunia</button>
+  <button class="tbtn" onclick="openHelp()">❔</button>
+</div>
+<div id="left" class="side"><h3 onclick="togglePanel('left')">🏘️ Suku-suku <span class="muted">▾</span></h3><div class="body" id="facList"></div></div>
+<div id="right" class="side"><h3 onclick="togglePanel('right')">📜 Kronik Dunia <span class="muted">▾</span></h3><div class="body" id="chron"></div></div>
+<div id="insp" class="hidden"></div>
+<div id="br"><canvas id="mini"></canvas></div>
+<input type="file" id="fileIn" accept=".json,application/json" class="hidden">
+<div id="modal" class="hidden"><div id="modalBody" class="panel"></div></div>
+
+<script src="js/util.js"></script>
+<script src="js/sprites.js"></script>
+<script src="js/world.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/save.js"></script>
+<script src="js/render.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
