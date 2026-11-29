@@ -2,7 +2,10 @@
 // ===================== SIMPAN / MUAT DUNIA (file JSON) =====================
 // Rujukan antar-entitas (u.tgt, p.src, u.dropB, ...) disimpan sebagai {$r:id} lalu disambung lagi saat dimuat.
 // Walker generik: field baru di kemudian hari ikut tersimpan tanpa perlu mengubah file ini.
-const SAVE_VERSION = 1;
+// Versi FORMAT file. Naikkan HANYA bila bentuk data berubah dengan cara yang tidak bisa ditangani nilai bawaan
+// (mis. arti field berubah) — lalu tambah SAVE_MIGRATIONS[versi lama] dan file contoh tests/fixtures/save-v<baru>.json.
+// Panduan lengkap: docs/kompatibilitas-simpanan.md
+const SAVE_VERSION = 2;
 const SAVE_GAME = 'dunia-suku';
 const SAVE_ENTITY = { unit: 1, bld: 1, res: 1 };
 const SAVE_TYPED = { Uint8Array, Int16Array, Int32Array, Uint32Array, Float32Array };
@@ -87,10 +90,23 @@ function parseSave(text) {
   let o = null;
   try { o = JSON.parse(text); } catch (e) { /* ditangani di bawah */ }
   if (!o || typeof o !== 'object' || o.game !== SAVE_GAME) throw new Error('Ini bukan file simpanan Dunia Suku.');
-  if (o.v !== SAVE_VERSION) throw new Error(`File simpanan ini dari versi lain (versi ${Number.isFinite(o.v) ? o.v : '?'}); game ini memakai versi ${SAVE_VERSION}.`);
+  if (!Number.isInteger(o.v) || o.v < 1) throw new Error('File simpanan ini memakai versi yang tidak dikenal.');
+  if (o.v > SAVE_VERSION) throw new Error(`File ini dibuat oleh versi game yang lebih baru (format ${o.v}); game ini baru mendukung sampai format ${SAVE_VERSION}. Perbarui game-nya dulu.`);
+  const notes = [];
+  if (o.v < SAVE_VERSION) {
+    const from = o.v;
+    try {
+      while (o.v < SAVE_VERSION) {
+        const step = SAVE_MIGRATIONS[o.v];
+        if (!step) throw new Error('langkah hilang');
+        step(o); o.v++;
+      }
+    } catch (e) { throw saveCorrupt(`gagal memperbarui dari versi ${from}`); }
+    notes.push(`File diperbarui otomatis dari versi ${from} ke versi ${SAVE_VERSION}.`);
+  }
   const m = o.meta && typeof o.meta === 'object' ? o.meta : {}, num = x => (Number.isFinite(+x) ? Math.floor(+x) : 0);
   const meta = { year: num(m.year), day: num(m.day), factions: num(m.factions), pop: num(m.pop), w: num(m.w), h: num(m.h) };
-  return { meta, data: o.data, extra: o.extra && typeof o.extra === 'object' ? o.extra : {} };
+  return { meta, data: o.data, extra: o.extra && typeof o.extra === 'object' ? o.extra : {}, notes };
 }
 // diperiksa sebelum file dibaca
 const SAVE_MAX_BYTES = 25 * 1024 * 1024;
@@ -100,6 +116,86 @@ function saveFileProblem(size) {
   return null;
 }
 
+// ---------- Kompatibilitas dunia lama ----------
+// 1) Migrasi berantai: SAVE_MIGRATIONS[n] mengubah objek simpanan MENTAH (JSON, sebelum decode) dari versi n ke n+1.
+const SAVE_MIGRATIONS = {
+  // v1 → v2: proyektil menyimpan suku penembak (sf) supaya kemenangan tetap tercatat walau penembaknya sudah tiada
+  1: o => {
+    const d = o.data || {}, owner = new Map();
+    for (const e of [].concat(d.units || [], d.buildings || [])) if (e && Number.isInteger(e.id)) owner.set(e.id, e.f);
+    for (const p of Array.isArray(d.projectiles) ? d.projectiles : []) {
+      if (!p || p.sf !== undefined || !p.src || typeof p.src !== 'object') continue;
+      const f = Number.isInteger(p.src.f) ? p.src.f : owner.get(p.src.$r);
+      if (Number.isInteger(f)) p.sf = f;
+    }
+  },
+};
+// 2) Ganti nama jenis: bila jenis unit/bangunan/sumber daya diganti namanya di kode, catat "namaLama: 'namaBaru'" di sini.
+const SAVE_RENAMES = { unit: {}, bld: {}, res: {} };
+// 3) Nilai bawaan: field yang tidak ada di file lama diisi dari bentuk entitas terbaru (make* di sim.js/world.js).
+function fillDefaults(obj, tpl) {
+  for (const k in tpl) {
+    const t = tpl[k];
+    if (obj[k] === undefined) obj[k] = cloneDefault(t);
+    else if (isPlain(t) && isPlain(obj[k])) fillDefaults(obj[k], t);
+  }
+  return obj;
+}
+const isPlain = v => v !== null && typeof v === 'object' && !Array.isArray(v) && !ArrayBuffer.isView(v);
+const cloneDefault = v => Array.isArray(v) ? v.map(cloneDefault) : isPlain(v) ? fillDefaults({}, v) : v;
+let _saveTemplates = null;
+function saveTemplates() { // dibuat sekali; memakai id/waktu netral karena hanya field yang hilang yang diisi
+  return _saveTemplates || (_saveTemplates = {
+    world: worldDefaults(),
+    faction: makeFaction(FACTION_DEFS[0], 0, 0, false, 0, 0),
+    unit: makeUnit(0, 'warga', 0, 0, 0, 0),
+    bld: makeBuilding(0, 0, 'rumah', 0, 0, 0, 0),
+    res: makeRes('pohon', 0, 0, 0, 0, 0),
+  });
+}
+function applyDefaults(ns) {
+  const T = saveTemplates(), each = (arr, tpl) => { if (Array.isArray(arr)) for (const e of arr) if (isPlain(e)) fillDefaults(e, tpl); };
+  fillDefaults(ns, T.world);
+  each(ns.factions, T.faction); each(ns.units, T.unit); each(ns.buildings, T.bld); each(ns.resources, T.res);
+}
+// 4) Jenis yang tidak dikenal lagi: diganti/dihapus dengan catatan, bukan menolak seluruh dunia.
+const SOLDIER_STATES = new Set(['engage', 'rally', 'march', 'retreat', 'guard', 'patrol', 'defend']);
+function adjustWorld(ns, notes) {
+  const count = new Map(), note = k => count.set(k, (count.get(k) || 0) + 1);
+  const freeTiles = id => { if (ns.block instanceof Int32Array) for (let i = 0; i < ns.block.length; i++) if (ns.block[i] === id) ns.block[i] = -1; };
+  const rename = (kind, e, key) => {
+    if (!isPlain(e) || typeof e[key] !== 'string') return 'skip';
+    const table = kind === 'unit' ? UT : kind === 'bld' ? BT : RES_DEF;
+    if (hasOwn(table, e[key])) return 'ok';
+    const to = hasOwn(SAVE_RENAMES[kind], e[key]) ? SAVE_RENAMES[kind][e[key]] : null;
+    if (to && hasOwn(table, to)) { note(`jenis "${e[key]}" sekarang bernama "${to}"`); e[key] = to; return 'ok'; }
+    return 'unknown';
+  };
+  if (Array.isArray(ns.units)) ns.units = ns.units.filter(u => {
+    if (rename('unit', u, 'type') !== 'unknown') return true;
+    const old = u.type;
+    if (!(u.f >= 0)) { note(`hewan jenis "${old}" tidak dikenal lagi dan dihapus`); return false; }
+    u.type = SOLDIER_STATES.has(u.state) || u.squad ? 'prajurit' : 'warga';
+    u.maxhp = UT[u.type].hp; u.hp = okNum(u.hp) ? Math.min(u.hp, u.maxhp) : u.maxhp;
+    note(`unit jenis "${old}" tidak dikenal lagi → diganti "${u.type}"`);
+    return true;
+  });
+  if (Array.isArray(ns.buildings)) ns.buildings = ns.buildings.filter(b => {
+    if (rename('bld', b, 'type') !== 'unknown') return true;
+    note(`bangunan jenis "${b.type}" tidak dikenal lagi dan dihapus`); freeTiles(b.id); return false;
+  });
+  if (Array.isArray(ns.resources)) ns.resources = ns.resources.filter(r => {
+    if (rename('res', r, 'res') !== 'unknown') return true;
+    note(`sumber daya jenis "${r.res}" tidak dikenal lagi dan dihapus`); freeTiles(r.id); return false;
+  });
+  if (ns.terrain instanceof Uint8Array) {
+    let n = 0;
+    for (let i = 0; i < ns.terrain.length; i++) if (ns.terrain[i] > T_MOUNT) { ns.terrain[i] = T_GRASS; n++; }
+    if (n) notes.push(`${n} petak medan tidak dikenal → padang rumput`);
+  }
+  for (const [k, n] of count) notes.push(n > 1 ? `${k} (${n}×)` : k);
+}
+
 // ---------- Validasi isi file ----------
 const okNum = v => typeof v === 'number' && Number.isFinite(v);
 function validateWorld(ns) {
@@ -107,7 +203,6 @@ function validateWorld(ns) {
   if (!Number.isInteger(ns.w) || !Number.isInteger(ns.h) || ns.w < 20 || ns.h < 20 || ns.w > 600 || ns.h > 600) bad('ukuran peta tidak wajar');
   const N = ns.w * ns.h, inMap = (x, y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < ns.w && y < ns.h;
   if (!(ns.terrain instanceof Uint8Array) || ns.terrain.length !== N || !(ns.block instanceof Int32Array) || ns.block.length !== N || !(ns.territory instanceof Int16Array) || ns.territory.length !== N) bad('ukuran peta tidak cocok');
-  for (let i = 0; i < N; i++) if (ns.terrain[i] > T_MOUNT) bad('jenis medan tidak dikenal');
   if (!okNum(ns.t) || ns.t < 0) bad('waktu dunia tidak valid');
   const F = ns.factions.length;
   if (!F || F > 64) bad('jumlah suku tidak wajar');
@@ -142,8 +237,10 @@ function validateWorld(ns) {
   ns.nextId = Math.max(Number.isInteger(ns.nextId) ? ns.nextId : 0, maxId + 1);
 }
 // decode → validasi → sambung rujukan → bangun indeks (belum dipasang ke S)
-function buildWorld(d) {
+function buildWorld(d, notes = []) {
   const ns = decVal(d);
+  adjustWorld(ns, notes);
+  applyDefaults(ns);
   validateWorld(ns);
   const byId = new Map();
   for (const e of ns.units.concat(ns.buildings, ns.resources)) byId.set(e.id, e);
@@ -170,11 +267,13 @@ function applySave(p) {
   const oldS = S, oldSec = _secAcc;
   const sec = p.extra && okNum(p.extra.secAcc) && p.extra.secAcc >= 0 && p.extra.secAcc < 1 ? p.extra.secAcc : 0;
   try {
-    const trial = buildWorld(d);
+    const trial = buildWorld(d, []);
     trial.trial = true;
     attachWorld(trial, sec);
     for (let i = 0; i < SAVE_TRIAL_TICKS; i++) simTick(0.1);
-    attachWorld(buildWorld(d), sec);
+    const adjust = [];
+    attachWorld(buildWorld(d, adjust), sec);
+    p.notes = (Array.isArray(p.notes) ? p.notes : []).concat(adjust);
     return p.extra || {};
   } catch (e) {
     S = oldS; _secAcc = oldSec;

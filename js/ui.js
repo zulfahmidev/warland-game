@@ -386,14 +386,15 @@ function loadSaveText(text) {
   const m = pendingSave.meta;
   showModal(`<h2>💾 Muat Dunia?</h2>
     <p>Tahun ${m.year} · Hari ${m.day} · ${m.factions} suku · ${m.pop} jiwa</p>
+    ${pendingSave.notes.length ? '<p class="small">🔄 File dari versi game sebelumnya — akan diperbarui otomatis saat dimuat.</p>' : ''}
     ${S ? '<p class="muted small">Dunia yang sedang berjalan akan diganti. Simpan dulu ke file kalau ingin menyimpannya.</p>' : ''}
     <button class="btn" onclick="confirmLoadSave()">📂 Muat</button> <button class="btn alt" onclick="pendingSave=null;closeModal()">Batal</button>`);
 }
 function confirmLoadSave() {
   if (!pendingSave) return;
-  const oldS = S, oldSec = _secAcc, oldCam = { x: CAM.x, y: CAM.y, z: CAM.z };
+  const oldS = S, oldSec = _secAcc, oldCam = { x: CAM.x, y: CAM.y, z: CAM.z }, p = pendingSave;
   try {
-    const extra = applySave(pendingSave);
+    const extra = applySave(p);
     pendingSave = null;
     try { afterWorldReady(extra.cam); }
     catch (e) { S = oldS; _secAcc = oldSec; afterWorldReady(oldCam); throw e; } // kembalikan dunia lama seutuhnya
@@ -401,6 +402,8 @@ function confirmLoadSave() {
     chron('💾 Dunia dimuat dari file.');
     closeModal();
     if (menuOpen()) closeMenu(true); else { paused = false; syncSpeed(); }
+    const notes = p.notes || [];
+    if (notes.length) showModal(`<h2>💾 Dunia dimuat</h2><p>Beberapa hal disesuaikan supaya cocok dengan versi game ini:</p><ul class="help">${notes.map(n => `<li>${escHtml(n)}</li>`).join('')}</ul><button class="btn" onclick="closeModal()">OK</button>`);
   } catch (e) {
     pendingSave = null;
     showModal(`<h2>💾 File Dunia</h2><p>❌ ${escHtml(e.message)}</p><p class="muted small">Dunia yang sedang berjalan tidak berubah.</p><button class="btn" onclick="closeModal()">OK</button>`);

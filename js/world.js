@@ -34,16 +34,21 @@ function genTerrain(W, H, rng) {
   return { ter, moist: m, elev: e };
 }
 
+// field dunia di luar peta & daftar entitas. Field baru ditambahkan di sini → dunia lama mendapat nilai bawaannya.
+function worldDefaults() {
+  return {
+    t: 0, nextId: 1, tick: 0, projectiles: [], particles: [], marks: [], saplings: [], log: [], history: [],
+    weather: { type: 'cerah', until: 0, int: 0 }, territoryDirty: true, terrVersion: 0, borderPaths: null, contact: null,
+    pathBudget: 0, deadFactions: 0, lastSeason: -1, maxFactions: 0, deerTarget: 0,
+  };
+}
 function newWorldState(opts) {
   const seed = opts.seed >>> 0, rng = mulberry32(seed);
   const W = opts.w, H = opts.h;
   S = {
-    seed, w: W, h: H, t: 0, nextId: 1, tick: 0,
+    seed, w: W, h: H, ...worldDefaults(),
     terrain: null, block: new Int32Array(W * H).fill(-1), territory: new Int16Array(W * H).fill(-1),
-    byId: new Map(), units: [], buildings: [], resources: [], projectiles: [], particles: [], marks: [], saplings: [],
-    factions: [], log: [], history: [], weather: { type: 'cerah', until: 0, int: 0 },
-    ugrid: null, rgrid: null, territoryDirty: true, terrVersion: 0, borderPaths: null, contact: null,
-    pathBudget: 0, deadFactions: 0, lastSeason: -1,
+    byId: new Map(), units: [], buildings: [], resources: [], factions: [], ugrid: null, rgrid: null,
   };
   const gw = Math.ceil(W / CELL), gh = Math.ceil(H / CELL);
   S.gw = gw; S.gh = gh;
@@ -79,12 +84,17 @@ const RES_DEF = {
 function addRes(kind, x, y, variant = 0) {
   const i = tI(x, y);
   if (S.block[i] >= 0) return null;
-  const D = RES_DEF[kind];
-  const r = { kind: 'res', id: S.nextId++, res: kind, rtype: D.type, x, y, amt: rndi(D.amt[0], D.amt[1]), variant: kind === 'semak' ? 1 : variant, claims: 0, max: 0, unreach: {}, born: S.t };
-  r.max = r.amt;
+  const r = makeRes(kind, x, y, variant, S.nextId++, S.t);
   S.resources.push(r); S.byId.set(r.id, r);
   if (kind !== 'bangkai') S.block[i] = r.id;
   S.rgrid[((y / CELL) | 0) * S.gw + ((x / CELL) | 0)].push(r);
+  return r;
+}
+// bentuk data sumber daya (lihat catatan make* di sim.js)
+function makeRes(kind, x, y, variant, id, t) {
+  const D = RES_DEF[kind];
+  const r = { kind: 'res', id, res: kind, rtype: D.type, x, y, amt: rndi(D.amt[0], D.amt[1]), variant: kind === 'semak' ? 1 : variant, claims: 0, max: 0, unreach: {}, born: t };
+  r.max = r.amt;
   return r;
 }
 function removeRes(r) {

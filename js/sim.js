@@ -53,19 +53,42 @@ const hostile = (a, b) => a !== b && a >= 0 && b >= 0 && !!S.factions[a].war[b];
 const canAfford = (f, cost, reserve = 0) => { for (const k in cost) if ((f.res[k] || 0) < cost[k] + (k === 'food' ? reserve : 0)) return false; return true; };
 const pay = (f, cost) => { for (const k in cost) f.res[k] -= cost[k]; };
 
-// ---------- Faksi ----------
-function createFaction(def, x, y, nVill, nomad) {
+// ---------- Bentuk data entitas ----------
+// make*() adalah SATU-SATUNYA tempat field entitas didefinisikan. Field baru cukup ditambahkan di sini:
+// dunia lama yang dimuat dari file otomatis mendapat nilainya sebagai bawaan (fillDefaults di save.js).
+function makeFaction(def, x, y, nomad, id, t) {
   const j = () => rnd(-0.12, 0.12);
-  const f = {
-    id: S.factions.length, name: def.name, color: def.color, dark: shade(def.color, -0.35), nomad: !!nomad,
+  return {
+    id, name: def.name, color: def.color, dark: shade(def.color, -0.35), nomad: !!nomad,
     pers: { agg: clamp(def.agg + j(), 0.1, 1), def: clamp(def.def + j(), 0.1, 1), exp: clamp(def.exp + j(), 0.1, 1), ind: clamp(def.ind + j(), 0.1, 1) },
     res: { food: 260, wood: 220, stone: 60, gold: 40 }, age: 0, research: null, alive: true, leader: null, leaderT: 0,
     relations: {}, war: {}, warStart: {}, peaceUntil: {}, allies: {}, warLoss: {}, grievance: {}, met: {},
     campaign: null, campaignCD: DAY * 1.5, alarm: null, threat: 0, mode: 'Mendirikan desa', want: { wood: 0, stone: 0, gold: 0 },
-    stats: { born: 0, died: 0, kills: 0, built: 0, maxPop: 0, founded: S.t }, home: { x: x + 0.5, y: y + 0.5 }, popCap: 0,
-    birthT: S.t + 20, nextThink: rnd(0, 1), nextDiplo: rnd(0, 3), wallPlan: null, camp: null, scarce: {}, area: 0, posts: [], m: null,
-    famineT: 0, born: S.t,
+    stats: { born: 0, died: 0, kills: 0, built: 0, maxPop: 0, founded: t }, home: { x: x + 0.5, y: y + 0.5 }, popCap: 0,
+    birthT: t + 20, nextThink: rnd(0, 1), nextDiplo: rnd(0, 3), wallPlan: null, camp: null, scarce: {}, area: 0, posts: [], m: null,
+    famineT: 0, born: t,
   };
+}
+function makeBuilding(fid, age, type, x, y, id, t) {
+  const D = BT[type];
+  const b = { kind: 'bld', id, type, f: fid, x, y, w: D.w, h: D.h, hp: 1, maxhp: D.hp, done: false, prog: 0, cd: rnd(0, 1), queue: [], worker: null, stone: false, born: t, lastHit: -99 };
+  if (type === 'tembok' && age >= 1) { b.stone = true; b.maxhp = 650; }
+  if (type === 'gerbang' && age >= 1) b.maxhp = 900;
+  return b;
+}
+function makeUnit(fid, type, x, y, id, t) {
+  const U = UT[type], female = type === 'warga' || type === 'anak' ? chance(0.5) : type === 'pemanah' ? chance(0.35) : false;
+  return {
+    kind: 'unit', id, f: fid, type, x, y, hp: U.hp, maxhp: U.hp, state: 'idle', path: null, pi: 0, tgt: null, claimed: false,
+    carry: 0, ctype: null, job: null, hunger: rnd(65, 100), born: t, female, v: rndi(0, 15) + (female ? 16 : 0),
+    name: type === 'rusa' ? '' : female ? pick(NAMES_F) : pick(NAMES_M), cd: 0, face: 1, moving: false, anim: rnd(0, 10), kills: 0, wait: 0,
+    home: null, hidden: false, inside: null, thinkT: rnd(0, 0.5), squad: false, atk: 0, workT: 0, post: null, lastHit: -99, stuckT: 0, gender: female,
+  };
+}
+
+// ---------- Faksi ----------
+function createFaction(def, x, y, nVill, nomad) {
+  const f = makeFaction(def, x, y, nomad, S.factions.length, S.t);
   for (const g of S.factions) { f.relations[g.id] = rnd(-5, 10); g.relations[f.id] = rnd(-5, 10); }
   S.factions.push(f);
   clearArea(x, y, 5);
@@ -101,10 +124,7 @@ function canPlace(type, x, y, fid, margin = 1) {
   return true;
 }
 function placeBuilding(f, type, x, y, instant) {
-  const D = BT[type];
-  const b = { kind: 'bld', id: S.nextId++, type, f: f.id, x, y, w: D.w, h: D.h, hp: 1, maxhp: D.hp, done: false, prog: 0, cd: rnd(0, 1), queue: [], worker: null, stone: false, born: S.t, lastHit: -99 };
-  if (type === 'tembok' && f.age >= 1) { b.stone = true; b.maxhp = 650; }
-  if (type === 'gerbang' && f.age >= 1) b.maxhp = 900;
+  const D = BT[type], b = makeBuilding(f.id, f.age, type, x, y, S.nextId++, S.t);
   for (let yy = y; yy < y + D.h; yy++) for (let xx = x; xx < x + D.w; xx++) S.block[tI(xx, yy)] = b.id;
   S.buildings.push(b); S.byId.set(b.id, b);
   if (instant) { b.prog = D.time; onBuilt(b, true); }
@@ -170,13 +190,7 @@ const nearestDrop = (f, x, y) => nearestBld(f, x, y, b => b.done && BT[b.type].d
 
 // ---------- Unit ----------
 function spawnUnit(f, type, x, y) {
-  const U = UT[type], female = type === 'warga' || type === 'anak' ? chance(0.5) : type === 'pemanah' ? chance(0.35) : false;
-  const u = {
-    kind: 'unit', id: S.nextId++, f: f ? f.id : -1, type, x, y, hp: U.hp, maxhp: U.hp, state: 'idle', path: null, pi: 0, tgt: null, claimed: false,
-    carry: 0, ctype: null, job: null, hunger: rnd(65, 100), born: S.t, female, v: rndi(0, 15) + (female ? 16 : 0),
-    name: type === 'rusa' ? '' : female ? pick(NAMES_F) : pick(NAMES_M), cd: 0, face: 1, moving: false, anim: rnd(0, 10), kills: 0, wait: 0,
-    home: null, hidden: false, inside: null, thinkT: rnd(0, 0.5), squad: false, atk: 0, workT: 0, post: null, lastHit: -99, stuckT: 0, gender: female,
-  };
+  const u = makeUnit(f ? f.id : -1, type, x, y, S.nextId++, S.t);
   const tile = findFreeNear(x, y, u.f);
   u.x = tile[0]; u.y = tile[1];
   S.units.push(u); S.byId.set(u.id, u);

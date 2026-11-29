@@ -32,14 +32,12 @@ B.run('globalThis.__old = S');
 
 // 2) file yang lolos bentuk tapi merusak dunia → ditolak, dunia lama utuh
 keepsWorld(edit(o => { o.data.units[0] = 5; }), /rusak/, 'non-object unit');
-keepsWorld(edit(o => { const d = o.data.units.find(u => u.f < 0) || o.data.units[0]; d.type = 'naga'; }), /rusak/, 'unknown unit type');
-keepsWorld(edit(o => { o.data.buildings[0].type = 'istana'; }), /rusak/, 'unknown building type');
 keepsWorld(edit(o => { o.data.units[1].x = 'jauh'; }), /rusak/, 'non-numeric position');
 keepsWorld(edit(o => { o.data.terrain = { $t: 'constructor', b: '' }; }), /rusak/, 'prototype typed tag');
 keepsWorld(edit(o => { o.data.factions[0].campaign = { g: 1, units: 5, state: 'march', rally: { x: 1, y: 1 }, target: 1, t: 0, start: 1, center: null }; }), /rusak/, 'crashes in first ticks');
-{ // byte medan di luar jenis yang dikenal
+{ // byte medan di luar jenis yang dikenal → disesuaikan (lihat compat.test.js untuk jenis unit/bangunan)
   const o = edit(() => {}); const bin = Buffer.from(o.data.terrain.b, 'base64'); bin[5] = 9; o.data.terrain.b = bin.toString('base64');
-  keepsWorld(o, /rusak/, 'unknown terrain byte');
+  load(o); assert(B.run('S.terrain[5] <= T_MOUNT'), 'unknown terrain byte adjusted'); B.run('globalThis.__old = S');
 }
 
 keepsWorld(edit(o => { o.data.projectiles.push({ x: 5, y: 5, tgt: null, dmg: 1, src: null, sf: 50, sp: 1, life: 1 }); }), /rusak/, 'projectile faction out of range');
