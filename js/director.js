@@ -5,7 +5,7 @@
 // Waktu adegan memakai waktu nyata (DIR.t), bukan waktu simulasi, supaya nyaman ditonton di kecepatan berapa pun.
 const DIR = { on: false, shot: null, t: 0, queue: [], n: 0, vi: 0, last: {} };
 const DIR_HI = /perang|mendaratkan|ditaklukkan|musnah|gugur|dihancurkan|menghancurkan|tenggelam/i;
-const DIR_MID = /memasuki zaman|desa baru|ekspedisi|memberangkatkan|menyelesaikan|jembatan|berdamai|persekutuan|kelaparan|membela|pengembara|tembok|menjemput|balai desa baru/i;
+const DIR_MID = /memasuki zaman|desa baru|ekspedisi|memberangkatkan|menyelesaikan|jembatan|berdamai|persekutuan|kelaparan|membela|pengembara|tembok|menjemput|balai desa baru|kekuatan terbesar|menguasai|bersekutu menghadapi/i;
 const DIR_DIPLO = /menyatakan perang|berdamai|persekutuan|bertemu|bubar|membela/i;
 const DIR_ORDER = ['battle', 'village', 'ship', 'follow', 'battle', 'village', 'overview'];
 const FIGHT_STATES = new Set(['engage', 'fight']);

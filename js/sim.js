@@ -66,13 +66,13 @@ function makeFaction(def, x, y, nomad, id, t) {
   const j = () => rnd(-0.12, 0.12);
   return {
     id, name: def.name, color: def.color, dark: shade(def.color, -0.35), nomad: !!nomad,
-    pers: { agg: clamp(def.agg + j(), 0.1, 1), def: clamp(def.def + j(), 0.1, 1), exp: clamp(def.exp + j(), 0.1, 1), ind: clamp(def.ind + j(), 0.1, 1) },
+    pers: { agg: clamp(def.agg + j(), 0.1, 1), def: clamp(def.def + j(), 0.1, 1), exp: clamp(def.exp + j(), 0.1, 1), ind: clamp(def.ind + j(), 0.1, 1), amb: clamp(0.25 + def.agg * 0.5 + def.exp * 0.3 + j() * 1.6, 0.1, 1) },
     res: { food: 260, wood: 220, stone: 60, gold: 40 }, age: 0, research: null, alive: true, leader: null, leaderT: 0,
     relations: {}, war: {}, warStart: {}, peaceUntil: {}, allies: {}, warLoss: {}, grievance: {}, met: {},
     campaign: null, campaignCD: DAY * 1.5, alarm: null, threat: 0, mode: 'Mendirikan desa', want: { wood: 0, stone: 0, gold: 0 },
     stats: { born: 0, died: 0, kills: 0, built: 0, maxPop: 0, founded: t, fish: 0 }, home: { x: x + 0.5, y: y + 0.5 }, popCap: 0,
     birthT: t + 20, nextThink: rnd(0, 1), nextDiplo: rnd(0, 3), wallPlan: null, camp: null, scarce: {}, area: 0, posts: [], m: null,
-    famineT: 0, born: t, declineT: 0, armyGoal: 0,
+    famineT: 0, born: t, declineT: 0, armyGoal: 0, areaMark: 0, expandT: 0, power: 0,
   };
 }
 function makeBuilding(fid, age, type, x, y, id, t) {
@@ -1270,6 +1270,7 @@ function simTick(dt) {
     _secAcc -= 1;
     worldSecond();
     for (const f of S.factions) if (f.alive) factionSecond(f);
+    if (Math.floor(S.t) % 60 === 0) worldPowerCheck();
     if (Math.floor(S.t) % 30 === 0) S.history.push({ t: S.t, p: S.factions.map(f => f.alive ? f.pop || 0 : 0) });
     if (Math.floor(S.t) % (DAY * 3) === 0 && S.t > DAY * 6 && chance(0.5)) trySpawnNomads();
   }

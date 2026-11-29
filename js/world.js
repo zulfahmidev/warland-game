@@ -116,7 +116,7 @@ function worldDefaults() {
   return {
     t: 0, nextId: 1, tick: 0, projectiles: [], particles: [], marks: [], saplings: [], log: [], history: [],
     weather: { type: 'cerah', until: 0, int: 0 }, territoryDirty: true, terrVersion: 0, borderPaths: null, contact: null,
-    pathBudget: 0, deadFactions: 0, lastSeason: -1, maxFactions: 0, deerTarget: 0, mapType: 'benua', regionDirty: true,
+    pathBudget: 0, deadFactions: 0, lastSeason: -1, maxFactions: 0, deerTarget: 0, mapType: 'benua', regionDirty: true, topPower: -1,
   };
 }
 function newWorldState(opts) {

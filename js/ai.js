@@ -40,6 +40,8 @@ function factionThink(f) {
   planFleet(f, m);
   planColony(f, m);
   ageUp(f, m);
+  planExpansion(f, m);
+  f.power = powerOf(f);
   if (!f.homeT || S.t > f.homeT) { f.homeT = S.t + 5; assignHomes(f, m); }
   updateCampaign(f, m);
   f.mode = modeText(f, m);
@@ -758,14 +760,16 @@ function makePeace(f, g) {
 function diplomacy(f) {
   if (!f.alive || !S.contact) return;
   const pop = f.m ? f.m.pop : 0;
+  coalitionStep(f);
   for (const g of S.factions) {
     if (!g.alive || g.id === f.id) continue;
     const contact = (S.contact[f.id] && S.contact[f.id][g.id]) || 0;
     const homeD = distf(f.home.x, f.home.y, g.home.x, g.home.y);
-    if (!f.met[g.id]) { if (contact > 0 || homeD < (S.mapType === 'benua' ? 45 : 85)) { f.met[g.id] = g.met[f.id] = true; chron(`👀 ${f.name} dan ${g.name} saling bertemu untuk pertama kali.`, (f.home.x + g.home.x) / 2, (f.home.y + g.home.y) / 2, f.id); } else continue; }
+    const meetD = (S.mapType === 'benua' ? 45 : 85) + (S.t / DAY) * 6; // kabar dari penjelajah & pedagang menyebar seiring waktu
+    if (!f.met[g.id]) { if (contact > 0 || homeD < meetD) { f.met[g.id] = g.met[f.id] = true; chron(`👀 ${f.name} dan ${g.name} saling bertemu untuk pertama kali.`, (f.home.x + g.home.x) / 2, (f.home.y + g.home.y) / 2, f.id); } else continue; }
     let rel = f.relations[g.id] || 0;
     rel -= Math.min(contact, 40) * 0.02 * (0.5 + f.pers.agg);
-    rel += f.war[g.id] ? -0.05 : 0.3 * (1.1 - f.pers.agg);
+    rel += f.war[g.id] ? -0.05 : 0.3 * (1.1 - f.pers.agg) * (1 - 0.6 * (f.pers.amb || 0)); // suku ambisius tidak mudah bersahabat
     if (f.grievance[g.id]) { rel -= f.grievance[g.id] * 1.5; f.grievance[g.id] = 0; }
     if (homeD < 30) rel -= 0.3 * f.pers.agg;
     rel = clamp(rel, -100, 100);
@@ -773,16 +777,15 @@ function diplomacy(f) {
     const myS = milStrength(f), thS = milStrength(g), ratio = myS / Math.max(1, thS);
     if (!f.war[g.id] && !f.allies[g.id] && S.t > (f.peaceUntil[g.id] || 0) && S.t > DAY * 2 && pop >= 8 && f.m && f.m.sold.length >= 3) {
       const scarce = ['wood', 'stone', 'gold', 'food'].filter(k => f.scarce[k] && S.t - f.scarce[k] < DAY).length / 4;
-      const p = (rel < -35 ? 0.04 : rel < -15 ? 0.012 : 0.0015) * (0.4 + f.pers.agg * 1.2) * (ratio > 1.3 ? 1.6 : ratio < 0.8 ? 0.25 : 1) * (1 + scarce * 2) * (anyWar(f) ? 0.25 : 1);
-      if (Math.random() < p) declareWar(f, g, contact > 20 ? 'sengketa perbatasan' : scarce > 0.25 ? 'perebutan sumber daya' : rel < -30 ? 'permusuhan lama' : 'ambisi menaklukkan');
+      if (Math.random() < warChance(f, g, scarce)) declareWar(f, g, contact > 20 ? 'sengketa perbatasan' : scarce > 0.25 ? 'perebutan sumber daya' : rel < -30 ? 'permusuhan lama' : 'ambisi menaklukkan');
     }
     if (f.war[g.id] && S.t - (f.warStart[g.id] || 0) > DAY * 1.5) {
       const weary = (f.warLoss[g.id] || 0) / Math.max(4, pop);
       f.peaceAsk = f.peaceAsk || {};
-      if ((ratio < 0.6 || weary > 0.6 || chance(0.02)) && S.t - (f.peaceAsk[g.id] || -1e9) > DAY * 0.5) {
+      if (S.t - (f.peaceAsk[g.id] || -1e9) > DAY * 0.5 && wantsPeace(f, ratio, weary)) {
         f.peaceAsk[g.id] = S.t;
         const gr = thS / Math.max(1, myS), gw = (g.warLoss[f.id] || 0) / Math.max(4, g.m ? g.m.pop : 4);
-        if (gr < 1.6 || gw > 0.4 || chance(0.25)) makePeace(f, g);
+        if (peaceAccepted(g, gr, gw)) makePeace(f, g);
         else if (chance(0.25)) chron(`😤 ${g.name} menolak tawaran damai dari ${f.name}.`, g.home.x, g.home.y, g.id);
       }
     }
@@ -792,6 +795,104 @@ function diplomacy(f) {
     }
     if (f.allies[g.id] && rel < 5) { f.allies[g.id] = g.allies[f.id] = false; chron(`💔 Persekutuan ${f.name} dan ${g.name} bubar.`, f.home.x, f.home.y, f.id); }
   }
+}
+
+// ---------- Kekuatan, ambisi & koalisi ----------
+function powerOf(f) {
+  if (!f.alive) return 0;
+  const m = f.m || factionMetrics(f);
+  return m.pop + milStrength(f) * 3 + (f.area || 0) / 40 + f.age * 10;
+}
+// suku yang terlalu kuat (>35% kekuatan dunia & >1,6× rata-rata lainnya); butuh ≥3 suku hidup
+function dominantFaction() {
+  const ps = S.factions.filter(f => f.alive).map(f => [f, powerOf(f)]);
+  if (ps.length < 3) return null;
+  const total = ps.reduce((s, x) => s + x[1], 0);
+  ps.sort((a, b) => b[1] - a[1]);
+  const rest = (total - ps[0][1]) / (ps.length - 1);
+  return ps[0][1] > total * 0.35 && ps[0][1] > rest * 1.6 ? ps[0][0] : null;
+}
+// peluang (tiap 3 detik) f menyatakan perang pada g
+function warChance(f, g, scarce) {
+  const rel = f.relations[g.id] || 0, ratio = milStrength(f) / Math.max(1, milStrength(g));
+  let p = (rel < -35 ? 0.04 : rel < -15 ? 0.012 : 0.0015) * (0.4 + f.pers.agg * 1.2) * (ratio > 1.3 ? 1.6 : ratio < 0.8 ? 0.25 : 1) * (1 + scarce * 2);
+  const amb = f.pers.amb || 0, pr = powerOf(f) / Math.max(1, powerOf(g));
+  if (amb > 0.5 && pr > 1.15) p += 0.006 * amb * Math.min(3, pr - 1 + 0.15); // ambisi: yang lebih kuat mengincar yang lemah
+  if (anyWar(f)) p *= amb > 0.6 && pr > 1.5 ? 0.6 : 0.25;
+  return p;
+}
+// f ingin berdamai? (ratio = kekuatan f / lawan; weary = kerugian perang relatif)
+function wantsPeace(f, ratio, weary) {
+  if (ratio < 0.6 || weary > 0.6) return true;
+  const amb = f.pers.amb || 0;
+  if (ratio > 1.2 && amb > 0.5) return false; // menang & berambisi: lanjut menaklukkan
+  return chance(0.02 * (1.2 - amb));
+}
+// g menerima tawaran damai? (gr = kekuatan g / pemohon; gw = kerugian perang g)
+function peaceAccepted(g, gr, gw) {
+  if (gw > 0.5 || gr < 1.2) return true;
+  const amb = g.pers.amb || 0;
+  if (gr > 1.6 && amb > 0.5) return false; // jauh lebih kuat & berambisi: tolak, taklukkan
+  return gr < 1.6 || chance(0.25 * (1 - amb));
+}
+// suku lain mencurigai yang dominan dan mudah bersekutu menghadapinya
+function coalitionStep(f) {
+  const d = dominantFaction();
+  if (!d || d === f || !f.met[d.id]) return;
+  f.relations[d.id] = Math.max(-100, (f.relations[d.id] || 0) - 0.4);
+  for (const g of S.factions) {
+    if (!g.alive || g === f || g === d || f.allies[g.id] || f.war[g.id] || !f.met[g.id]) continue;
+    if ((f.relations[g.id] || 0) > 15 && (g.relations[f.id] || 0) > 15 && chance(0.03)) {
+      f.allies[g.id] = g.allies[f.id] = true; playSfx('ally');
+      chron(`🛡️ ${f.name} dan ${g.name} bersekutu menghadapi kekuatan ${d.name}.`, (f.home.x + g.home.x) / 2, (f.home.y + g.home.y) / 2, f.id);
+    }
+  }
+}
+// kronik dominasi: tonggak wilayah & kekuatan terbesar dunia
+function worldPowerCheck() {
+  const land = S.regionSize && S.regionSize.length ? S.regionSize.reduce((a, b) => a + b, 0) : S.w * S.h;
+  for (const f of S.factions) {
+    if (!f.alive) continue;
+    const share = (f.area || 0) / Math.max(1, land), mark = share >= 0.6 ? 60 : share >= 0.4 ? 40 : share >= 0.25 ? 25 : 0;
+    if (mark > (f.areaMark || 0)) { f.areaMark = mark; chron(`🗺️ ${f.name} kini menguasai ${mark}% daratan dunia.`, f.home.x, f.home.y, f.id); }
+  }
+  const d = dominantFaction();
+  if (d && S.topPower !== d.id) { S.topPower = d.id; chron(`👑 ${d.name} kini menjadi kekuatan terbesar di dunia.`, d.home.x, d.home.y, d.id); }
+}
+
+// ---------- Desa kedua (ekspansi di daratan yang sama) ----------
+function planExpansion(f, m) {
+  if (S.t < (f.expandT || 0)) return;
+  f.expandT = S.t + 40;
+  const homeR = regionAt(f.home.x, f.home.y);
+  const halls = S.buildings.filter(b => b.f === f.id && b.type === 'balai' && regionAt(b.x + 1, b.y + 1) === homeR);
+  if (m.pop < ((f.pers.amb || 0) > 0.7 ? 25 : 30) || halls.length >= Math.min(3, 1 + Math.floor((m.pop - 10) / 25)) || halls.some(b => !b.done)) return;
+  const cost = BT.balai.cost;
+  if (!canAfford(f, cost, 80)) { addWant(f, cost); return; }
+  const spot = findExpansionSpot(f, homeR, halls);
+  if (!spot) { f.expandT = S.t + 120; return; }
+  const vill = m.vill.filter(u => u.type === 'warga' && !u.pin && !u.ride && !u.hidden && !u.carry && regionAt(u.x, u.y) === homeR)
+    .sort((a, b) => dist2(a.x, a.y, spot[0], spot[1]) - dist2(b.x, b.y, spot[0], spot[1])).slice(0, 4);
+  if (vill.length < 3) return;
+  pay(f, cost);
+  const site = placeBuilding(f, 'balai', spot[0], spot[1]);
+  for (const u of vill) { releaseTarget(u); u.pin = site.id; u.job = 'build'; u.state = 'idle'; u.path = null; u.tgt = null; }
+  chron(`🏘️ ${f.name} membuka desa baru untuk memperluas wilayahnya.`, spot[0] + 1, spot[1] + 1, f.id);
+}
+// tanah lapang 18–34 petak dari rumah, belum dikuasai suku lain, jauh dari balai sendiri, kaya sumber daya
+function findExpansionSpot(f, homeR, halls) {
+  let best = null, bs = -Infinity;
+  for (let k = 0; k < 300; k++) {
+    const a = rnd(0, Math.PI * 2), r = rnd(18, 34), x = Math.floor(f.home.x + Math.cos(a) * r) - 1, y = Math.floor(f.home.y + Math.sin(a) * r) - 1;
+    if (!inB(x + 1, y + 1) || regionAt(x + 1, y + 1) !== homeR || halls.some(b => distf(b.x, b.y, x, y) < 16)) continue;
+    const own = S.territory[tI(x + 1, y + 1)];
+    if ((own >= 0 && own !== f.id) || !canPlace('balai', x, y, f.id, 1)) continue;
+    let val = 0;
+    for (const res of S.resources) if (Math.abs(res.x - x) <= 8 && Math.abs(res.y - y) <= 8) val++;
+    const s = Math.min(val, 30) - (own === f.id ? 6 : 0) + rnd(0, 3);
+    if (s > bs) { bs = s; best = [x, y]; }
+  }
+  return best && siteReachable(f, 'balai', best) ? best : null;
 }
 
 // ---------- Teks status ----------

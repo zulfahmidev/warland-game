@@ -91,7 +91,7 @@ function updateFactions() {
     const rel = (wars.length ? wars.map(g => `<span class="tag war" style="border-color:${g.color}">⚔️ ${g.name}</span>`).join('') : '') + (allies.length ? allies.map(g => `<span class="tag ally" style="border-color:${g.color}">🤝 ${g.name}</span>`).join('') : '');
     const res = AGES[f.age + 1] && f.research ? `<div class="bar"><i style="width:${(1 - f.research.t / f.research.total) * 100}%"></i></div>` : '';
     return `<div class="fc${VIEW.focusF === f.id ? ' on' : ''}" onclick="focusFaction(${f.id})">
-      <div class="fh"><span class="sw" style="background:${f.color}"></span><b>${f.name}</b><span class="age">${AGES[f.age].name}</span></div>
+      <div class="fh"><span class="sw" style="background:${f.color}"></span><b>${f.name}${S.topPower === f.id ? ' <span title="Kekuatan terbesar di dunia">👑</span>' : ''}</b><span class="age">${AGES[f.age].name}</span></div>
       <div class="mode">${f.mode}</div>${res}
       <div class="st"><span title="Penduduk / kapasitas rumah">👥 ${f.pop || 0}/${f.popCap}</span> · <span title="Pasukan">⚔️ ${m.sold.length}</span> · <span title="Bangunan (tanpa tembok)">🏠 ${S.buildings.filter(b => b.f === f.id && !BT[b.type].wall).length}</span> · <span title="Luas wilayah (petak)">🗺️ ${f.area || 0}</span>${m.boats && m.boats.length ? ` · <span title="Kapal">⛵ ${m.boats.length}</span>` : ''}</div>
       <div class="rs"><span title="Makanan">🍖${fmt(f.res.food)}</span> <span title="Kayu">🪵${fmt(f.res.wood)}</span> <span title="Batu">🪨${fmt(f.res.stone)}</span> <span title="Emas">🪙${fmt(f.res.gold)}</span></div>
