@@ -352,7 +352,10 @@ function planBridges(f, m) {
   const P = f.bridgePlan;
   if (P) { // bangun petak demi petak dari tepi sendiri, supaya tukang selalu bisa mencapai petak berikutnya
     const cur = P.site != null ? S.byId.get(P.site) : null;
-    if (P.site != null && (!cur || cur.dead)) { f.bridgePlan = null; return; }
+    if (P.site != null && (!cur || cur.dead)) { // dibatalkan (tak terjangkau) atau dihancurkan: ingat titiknya
+      f.badBridge = f.badBridge || {}; if (P.key) f.badBridge[P.key] = S.t + DAY * 4;
+      f.bridgePlan = null; return;
+    }
     if (cur && !cur.done) return;
     if (P.i >= P.tiles.length) {
       f.bridgePlan = null; f.stats.bridges = (f.stats.bridges || 0) + 1;
@@ -373,9 +376,14 @@ function planBridges(f, m) {
   f.bridgeT = S.t + 20;
   const tiles = findBridgeSpot(f);
   if (!tiles) return;
-  f.bridgePlan = { tiles, i: 0, site: null };
+  f.bridgePlan = { tiles, i: 0, site: null, key: (tiles[0] % S.w) + ',' + ((tiles[0] / S.w) | 0) };
   const t = tiles[tiles.length >> 1];
   chron(`🌉 ${f.name} mulai membangun jembatan.`, t % S.w, (t / S.w) | 0, f.id);
+}
+// titik awal jembatan: dekat bangunan sendiri (≤22 petak) di daratan yang sama — tukang bisa mencapainya
+function bridgeStartOk(f, x, y) {
+  const r = regionAt(x, y);
+  return S.buildings.some(b => b.f === f.id && b.done && !BT[b.type].bridge && !BT[b.type].wall && regionAt(b.x, b.y) === r && Math.abs(b.x - x) <= 22 && Math.abs(b.y - y) <= 22 && distf(b.x, b.y, x, y) <= 22);
 }
 // ruas air dangkal terpendek & paling berharga dari daratan rumah ke daratan lain
 function findBridgeSpot(f) {
@@ -384,7 +392,7 @@ function findBridgeSpot(f) {
   let best = null, bs = Infinity;
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
     const i = y * W + x;
-    if (S.territory[i] !== f.id || reg[i] !== home || !TER_COST[S.terrain[i]] || S.block[i] >= 0) continue;
+    if (S.territory[i] !== f.id || reg[i] !== home || !TER_COST[S.terrain[i]] || S.block[i] >= 0 || !bridgeStartOk(f, x, y)) continue;
     for (let d = 0; d < 4; d++) {
       const dx = DX8[d], dy = DY8[d];
       if (S.terrain[i + dy * W + dx] !== T_SHAL) continue;
@@ -398,6 +406,7 @@ function findBridgeSpot(f) {
         break;
       }
       if (end < 0 || !tiles.length || tiles.length > BRIDGE_MAX || reg[end] === home || S.regionSize[reg[end]] < 40) continue;
+      if (f.badBridge && f.badBridge[(tiles[0] % W) + ',' + ((tiles[0] / W) | 0)] > S.t) continue; // baru saja gagal di sini
       const ex = end % W, ey = (end / W) | 0, own = S.territory[end];
       if (own >= 0 && own !== f.id && !hostile(f.id, own) && f.relations[own] > 20) continue; // jangan menjembatani ke tetangga yang bersahabat tanpa alasan
       let val = 0;
@@ -532,10 +541,18 @@ function findColonyTarget(f, m) {
         break;
       }
     }
+    const settled = new Set(S.buildings.filter(b => b.f === f.id && b.type === 'balai').map(b => regionAt(b.x + 1, b.y + 1)));
+    const cands = [];
     for (let r = 0; r < R; r++) {
       if (r === home || !landing[r] || S.regionSize[r] < 150 || others[r] > S.regionSize[r] * 0.15 || mine[r] > S.regionSize[r] * 0.3) continue;
-      const s = Math.sqrt(landing[r].d) - Math.sqrt(S.regionSize[r]) * 0.8;
-      if (s < bs) { bs = s; best = { region: r, land: landing[r].land, water: landing[r].water, dock, wr }; }
+      if (settled.has(r) || (f.badIsle && f.badIsle[r] > S.t)) continue; // sudah ada desa sendiri / baru saja gagal
+      cands.push({ s: Math.sqrt(landing[r].d) - Math.sqrt(S.regionSize[r]) * 0.8, r });
+    }
+    cands.sort((a, b) => a.s - b.s);
+    for (const { s, r } of cands.slice(0, 4)) { // pastikan pendaratan punya tempat untuk desa
+      if (s >= bs) break;
+      if (!findColonySpot(f, landing[r].land, r)) { f.badIsle = f.badIsle || {}; f.badIsle[r] = S.t + DAY * 6; continue; }
+      bs = s; best = { region: r, land: landing[r].land, water: landing[r].water, dock, wr }; break;
     }
   }
   return best;
@@ -550,17 +567,45 @@ function onShipAborted(f, ship, M) {
 }
 function colonyLanded(f, M, ids) {
   f.colonyMission = null;
-  const [lx, ly] = M.land;
-  let spot = null;
-  for (let r = 2; r <= 10 && !spot; r++) for (let k = 0; k < 24 && !spot; k++) {
-    const a = rnd(0, Math.PI * 2), x = Math.floor(lx + Math.cos(a) * r) - 1, y = Math.floor(ly + Math.sin(a) * r) - 1;
-    if (canPlace('balai', x, y, f.id, 1) && regionAt(x + 1, y + 1) === M.region) spot = [x, y];
+  const [lx, ly] = M.land, spot = findColonySpot(f, M.land, M.region);
+  if (!spot) {
+    f.badIsle = f.badIsle || {}; f.badIsle[M.region] = S.t + DAY * 6; // jangan dituju lagi untuk sementara
+    chron(`🏝️ Ekspedisi ${f.name} mendarat, tetapi tidak menemukan tanah untuk desa.`, lx, ly, f.id);
+    return;
   }
-  if (!spot) { chron(`🏝️ Ekspedisi ${f.name} mendarat, tetapi tidak menemukan tanah lapang untuk desa.`, lx, ly, f.id); return; }
-  const site = placeBuilding(f, 'balai', spot[0], spot[1]);
+  for (const r of spot.clear) if (!r.dead) removeRes(r); // buka hutan untuk lahan desa
+  const site = placeBuilding(f, 'balai', spot.x, spot.y);
   for (const id of ids) { const u = S.byId.get(id); if (u && !UT[u.type].mil) { u.pin = site.id; u.job = 'build'; } }
   f.stats.colonies = (f.stats.colonies || 0) + 1;
-  chron(`🏝️ ${f.name} tiba di pulau seberang dan mulai mendirikan desa baru.`, spot[0] + 1, spot[1] + 1, f.id);
+  chron(`🏝️ ${f.name} tiba di pulau seberang${spot.clear.length ? ', membuka hutan,' : ''} dan mulai mendirikan desa baru.`, spot.x + 1, spot.y + 1, f.id);
+}
+// tempat balai di dekat pendaratan; pohon & semak boleh ditebang. Hasil: { x, y, clear: [sumber daya yang ditebang] }
+function findColonySpot(f, land, region) {
+  const [lx, ly] = land, halls = S.buildings.filter(b => b.f === f.id && b.type === 'balai');
+  const cands = [];
+  for (let r = 2; r <= 20; r++) for (let k = 0; k < 36; k++) { // sampai 20 petak: pendaratan bisa di ujung tanjung
+    const a = rnd(0, Math.PI * 2), x = Math.floor(lx + Math.cos(a) * r) - 1, y = Math.floor(ly + Math.sin(a) * r) - 1;
+    if (regionAt(x + 1, y + 1) !== region || halls.some(b => distf(b.x, b.y, x, y) < 16)) continue;
+    const clear = clearableSpot('balai', x, y, f.id);
+    if (clear) cands.push({ x, y, clear, s: -clear.length - r * 0.4 });
+  }
+  // hutan rapat bisa mengurung lahan: pastikan warga yang mendarat bisa berjalan sampai dekat lahan
+  cands.sort((a, b) => b.s - a.s);
+  const st = findFreeNear(lx + 0.5, ly + 0.5, f.id), sx = Math.floor(st[0]), sy = Math.floor(st[1]);
+  for (const cd of cands.slice(0, 8)) if (findPath(sx, sy, goalNear(cd.x + 1, cd.y + 1, 3), cd.x + 1, cd.y + 1, f.id, false, 6000)) return cd;
+  return null;
+}
+// seperti canPlace, tetapi pohon/semak di lahan (dan tepinya) dianggap bisa ditebang; null bila tidak bisa
+function clearableSpot(type, x, y, fid) {
+  const D = BT[type], clear = [];
+  for (let yy = y - 1; yy < y + D.h + 1; yy++) for (let xx = x - 1; xx < x + D.w + 1; xx++) {
+    if (!inB(xx, yy)) return null;
+    const i = tI(xx, yy), inner = xx >= x && xx < x + D.w && yy >= y && yy < y + D.h, b = S.block[i];
+    if (!TER_COST[S.terrain[i]]) return null;
+    if (inner) { const o = S.territory[i]; if (o >= 0 && o !== fid) return null; }
+    if (b >= 0) { const e = S.byId.get(b); if (!e || e.kind !== 'res' || (e.res !== 'pohon' && e.res !== 'semak')) return null; clear.push(e); }
+  }
+  return clear;
 }
 
 // ---------- Militer ----------

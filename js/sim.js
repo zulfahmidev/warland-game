@@ -72,7 +72,7 @@ function makeFaction(def, x, y, nomad, id, t) {
     campaign: null, campaignCD: DAY * 1.5, alarm: null, threat: 0, mode: 'Mendirikan desa', want: { wood: 0, stone: 0, gold: 0 },
     stats: { born: 0, died: 0, kills: 0, built: 0, maxPop: 0, founded: t, fish: 0 }, home: { x: x + 0.5, y: y + 0.5 }, popCap: 0,
     birthT: t + 20, nextThink: rnd(0, 1), nextDiplo: rnd(0, 3), wallPlan: null, camp: null, scarce: {}, area: 0, posts: [], m: null,
-    famineT: 0, born: t, declineT: 0, armyGoal: 0, areaMark: 0, expandT: 0, power: 0,
+    famineT: 0, born: t, declineT: 0, armyGoal: 0, areaMark: 0, expandT: 0, power: 0, badIsle: {}, badBridge: {},
   };
 }
 function makeBuilding(fid, age, type, x, y, id, t) {
