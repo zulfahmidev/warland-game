@@ -128,6 +128,7 @@ function unitSprite(type, fcolor, v, walk) {
   const pal = unitPalette(fcolor, v);
   if (type === 'ksatria') c = fromMap(walk ? KNIGHT.walk : KNIGHT.stand, pal);
   else if (type === 'anak') c = fromMap(walk ? CHILD.walk : CHILD.stand, pal);
+  else if (typeof UT !== 'undefined' && UT[type] && UT[type].naval) c = boatSprite(type, fcolor);
   else if (type === 'rusa') c = fromMap(walk ? DEER.walk : DEER.stand, { r: '#a8743e', R: '#6a4520', W: '#f0e6d0', e: '#111' });
   else {
     const base = type === 'warga' && (v & 16) ? MAPS.wargaF : (MAPS[type] || MAPS.warga);
@@ -135,6 +136,35 @@ function unitSprite(type, fcolor, v, walk) {
     c = fromMap(base.concat(legs), pal);
   }
   SPR_CACHE.set(key, c);
+  return c;
+}
+
+// ---------- Kapal ----------
+function boatSprite(type, fc) {
+  const dk = shade(fc, -0.35), hull = '#7a4e26', hullD = '#4e3014', sail = '#f2ece0';
+  let c, x;
+  if (type === 'perahu') {
+    [c, x] = bctx(16, 13);
+    R(x, '#5a3a1e', 7, 1, 1, 8);                                   // tiang
+    for (let r = 0; r < 6; r++) R(x, sail, 8, 2 + r, 1 + r, 1);    // layar segitiga
+    R(x, hull, 1, 9, 14, 2); R(x, hull, 2, 11, 12, 1); R(x, hullD, 3, 12, 10, 1);
+    R(x, fc, 2, 9, 12, 1);                                         // garis warna suku
+  } else if (type === 'kapal') {
+    [c, x] = bctx(24, 19);
+    R(x, '#5a3a1e', 11, 0, 2, 12);
+    R(x, sail, 5, 2, 14, 8); R(x, fc, 5, 5, 14, 2); R(x, '#d8d0c0', 5, 9, 14, 1);
+    R(x, hull, 1, 13, 22, 3); R(x, hull, 3, 16, 18, 1); R(x, hullD, 4, 17, 16, 2);
+    R(x, '#a07040', 3, 11, 6, 2); R(x, '#a07040', 15, 11, 6, 2);   // muatan
+    R(x, dk, 1, 13, 22, 1);
+  } else {
+    [c, x] = bctx(24, 21);
+    R(x, '#3a2a1a', 8, 0, 2, 13); R(x, '#3a2a1a', 15, 2, 2, 11);
+    R(x, fc, 3, 2, 10, 8); R(x, dk, 3, 9, 10, 1); R(x, fc, 13, 4, 8, 7); R(x, dk, 13, 10, 8, 1);
+    R(x, '#e8e0d0', 6, 4, 4, 2); R(x, '#e8e0d0', 15, 6, 3, 2);     // lambang
+    R(x, fc, 10, 0, 4, 2);                                         // bendera
+    R(x, '#4e3014', 1, 14, 22, 3); R(x, '#4e3014', 3, 17, 18, 2); R(x, '#2e1c0a', 4, 19, 16, 2);
+    for (let k = 0; k < 5; k++) { R(x, '#c8c8d0', 3 + k * 4, 13, 3, 3); R(x, fc, 4 + k * 4, 14, 1, 1); } // perisai
+  }
   return c;
 }
 
@@ -153,7 +183,7 @@ function bricks(x, X, Y, W, H, col) {
   const d = shade(col, -0.22);
   for (let yy = Y; yy < Y + H; yy += 3) { R(x, d, X, yy, W, 1); for (let xx = X + ((yy - Y) / 3 % 2 ? 2 : 0); xx < X + W; xx += 5) R(x, d, xx, yy, 1, 3); }
 }
-const BLD_EXTRA = { balai: 14, rumah: 10, gudang: 6, barak: 8, menara: 30, tembok: 6, tembokBatu: 6, gerbang: 8, benteng: 18, monumen: 28, ladang: 0 };
+const BLD_EXTRA = { dermaga: 6, balai: 14, rumah: 10, gudang: 6, barak: 8, menara: 30, tembok: 6, tembokBatu: 6, gerbang: 8, benteng: 18, monumen: 28, ladang: 0 };
 function bldSprite(type, fc) {
   const key = `b|${type}|${fc}`;
   let c = SPR_CACHE.get(key);
@@ -161,6 +191,18 @@ function bldSprite(type, fc) {
   const dk = shade(fc, -0.3), wood = '#8a5a2b', woodD = '#5e3b1a', plaster = '#d8bf94', stone = '#9a9a9e', win = '#ffe39a';
   let x;
   switch (type) {
+    case 'dermaga': {
+      [c, x] = bctx(32, 38); const o = 6;
+      R(x, '#6e4a26', 0, o + 14, 32, 16);                                       // geladak
+      for (let k = 0; k < 8; k++) R(x, k % 2 ? '#8a5a2b' : '#7a5028', k * 4, o + 14, 4, 16);
+      for (let k = 0; k < 4; k++) R(x, woodD, 2 + k * 9, o + 29, 2, 3);          // tiang pancang
+      R(x, plaster, 4, o + 4, 14, 11); R(x, woodD, 4, o + 4, 14, 1); roof(x, 11, 0, o + 5, 20, fc); // gubuk
+      R(x, woodD, 9, o + 9, 4, 6);
+      R(x, '#5a3a1e', 24, 0, 2, o + 14); R(x, '#5a3a1e', 20, 2, 9, 2); R(x, '#c8b090', 27, 4, 1, 7); // derek
+      R(x, '#9a7040', 21, o + 18, 5, 5); R(x, woodD, 21, o + 20, 5, 1);          // tong
+      R(x, '#d8c8a0', 6, o + 20, 6, 3);                                          // jaring
+      break;
+    }
     case 'rumah': {
       [c, x] = bctx(32, 42); const o = 10;
       R(x, plaster, 4, o + 12, 24, 19); R(x, woodD, 4, o + 12, 24, 2); R(x, woodD, 4, o + 12, 2, 19); R(x, woodD, 26, o + 12, 2, 19);
@@ -308,6 +350,17 @@ function resSprite(kind, variant, winter) {
       R(x, 'rgba(255,255,255,.55)', 2, 2, 4, 1); R(x, 'rgba(255,255,255,.55)', 1, 3, 1, 1); R(x, 'rgba(255,255,255,.55)', 6, 3, 1, 1);
       R(x, 'rgba(255,255,255,.4)', 8, 5, 4, 1); R(x, 'rgba(255,255,255,.4)', 7, 6, 1, 1); R(x, 'rgba(255,255,255,.4)', 12, 6, 1, 1);
       if (variant) { R(x, '#e8a040', 3, 4, 4, 2); R(x, '#c07020', 7, 4, 2, 1); R(x, '#c07020', 7, 5, 1, 1); R(x, '#111', 4, 4, 1, 1); }
+      break;
+    case 'kawanan': // kawanan ikan laut dalam: riak + punggung ikan berkilau (variant = fase kilau)
+      [c, x] = bctx(16, 12);
+      for (const [px, py] of [[1, 3], [7, 1], [10, 6], [3, 8]]) { R(x, 'rgba(200,230,255,.35)', px, py + 2, 5, 1); R(x, '#2b5d8a', px + 1, py, 3, 2); R(x, variant ? '#e8f4ff' : '#9fc6e8', px + 1, py, 1, 1); R(x, '#2b5d8a', px + 4, py + 1, 1, 1); }
+      break;
+    case 'mutiara': // kerang mutiara di perairan dangkal
+      [c, x] = bctx(12, 9);
+      R(x, 'rgba(255,255,255,.35)', 0, 7, 12, 1);
+      R(x, '#c9a6b8', 2, 3, 8, 4); R(x, '#a07890', 2, 6, 8, 1); R(x, '#e2c6d4', 3, 2, 6, 1);
+      R(x, '#a07890', 4, 3, 1, 3); R(x, '#a07890', 7, 3, 1, 3);
+      if (variant) { R(x, '#fffaf0', 5, 4, 2, 2); R(x, '#ffffff', 5, 4, 1, 1); }
       break;
     case 'tunas':
       [c, x] = bctx(6, 7);

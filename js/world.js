@@ -145,7 +145,8 @@ function newWorldState(opts) {
       else if (stoneN(x, y) > 0.55 && r < 0.4) addRes('batu', x, y);
       else if (r < 0.04) addRes('pohon', x, y, 1);
     } else if (t === T_SAND && r < 0.01) addRes('batu', x, y);
-    else if (t === T_SHAL && r < 0.08) { let land = false; for (let d = 0; d < 8; d++) if (TER_COST[S.terrain[(y + DY8[d]) * W + x + DX8[d]]]) land = true; if (land) addRes('ikan', x, y); }
+    else if (t === T_SHAL) { let land = false; for (let d = 0; d < 8; d++) if (TER_COST[S.terrain[(y + DY8[d]) * W + x + DX8[d]]]) land = true; if (land ? r < 0.08 : r < 0.02) addRes(land ? 'ikan' : 'mutiara', x, y); }
+    else if (t === T_DEEP && r < 0.011) addRes('kawanan', x, y);
   }
   return rng;
 }
@@ -158,6 +159,9 @@ const RES_DEF = {
   semak:   { name: 'Semak Beri',   type: 'food',  amt: [60, 90], claims: 2, regrow: true },
   ikan:    { name: 'Tempat Ikan',  type: 'food',  amt: [160, 240], claims: 2, regrow: true },
   bangkai: { name: 'Hasil Buruan', type: 'food',  amt: [90, 110], claims: 3, decay: true },
+  // hanya bisa dipanen kapal nelayan (boat)
+  kawanan: { name: 'Kawanan Ikan', type: 'food',  amt: [300, 450], claims: 2, regrow: true, rate: 0.3, boat: true },
+  mutiara: { name: 'Kerang Mutiara', type: 'gold', amt: [120, 200], claims: 1, regrow: true, rate: 0.06, boat: true },
 };
 function addRes(kind, x, y, variant = 0) {
   const i = tI(x, y);
@@ -205,13 +209,29 @@ function tileCost(i, fid, breach) {
   return 0;
 }
 const passableFor = (x, y, fid) => inB(x, y) && tileCost(tI(x, y), fid, false) > 0;
+// biaya berlayar untuk kapal: air saja; sumber daya & bangunan menghalangi, kolong jembatan bisa dilewati
+function waterCost(i) {
+  const t = S.terrain[i];
+  if (t > T_SHAL) return 0;
+  const b = S.block[i];
+  if (b >= 0) { const e = S.byId.get(b); if (e && (e.kind === 'res' || (e.kind === 'bld' && !BT[e.type].bridge))) return 0; }
+  return t === T_DEEP ? 1 : 1.15;
+}
+function findFreeWater(x, y) {
+  const cx = Math.floor(x), cy = Math.floor(y);
+  for (let r = 0; r < 10; r++) for (let yy = cy - r; yy <= cy + r; yy++) for (let xx = cx - r; xx <= cx + r; xx++) {
+    if (Math.max(Math.abs(xx - cx), Math.abs(yy - cy)) !== r || !inB(xx, yy)) continue;
+    if (waterCost(tI(xx, yy))) return [xx + 0.5, yy + 0.5];
+  }
+  return [x, y];
+}
 
 // ---------- A* ----------
 const DX8 = [1, -1, 0, 0, 1, 1, -1, -1], DY8 = [0, 0, 1, -1, 1, -1, 1, -1], DC8 = [1, 1, 1, 1, 1.4142, 1.4142, 1.4142, 1.4142];
 let _gScore = null, _from = null, _stamp = null, _closed = null, _curStamp = 0;
 const _heap = new Heap();
-function findPath(sx, sy, goal, tx, ty, fid, breach, maxNodes = 5000) {
-  const W = S.w, N = W * S.h;
+function findPath(sx, sy, goal, tx, ty, fid, breach, maxNodes = 5000, naval = false) {
+  const W = S.w, N = W * S.h, cost = naval ? waterCost : j => tileCost(j, fid, breach);
   if (!_gScore || _gScore.length !== N) { _gScore = new Float32Array(N); _from = new Int32Array(N); _stamp = new Uint32Array(N); _closed = new Uint32Array(N); _curStamp = 0; }
   _curStamp++;
   const st = _curStamp, start = tI(sx, sy);
@@ -233,9 +253,9 @@ function findPath(sx, sy, goal, tx, ty, fid, breach, maxNodes = 5000) {
       if (nx < 0 || ny < 0 || nx >= W || ny >= S.h) continue;
       const n = ny * W + nx;
       if (_closed[n] === st) continue;
-      const c = tileCost(n, fid, breach);
+      const c = cost(n);
       if (!c) continue;
-      if (d >= 4 && (!tileCost(cy * W + nx, fid, breach) || !tileCost(ny * W + cx, fid, breach))) continue;
+      if (d >= 4 && (!cost(cy * W + nx) || !cost(ny * W + cx))) continue;
       const ng = gc + c * DC8[d];
       if (_stamp[n] !== st || ng < _gScore[n]) { _stamp[n] = st; _gScore[n] = ng; _from[n] = cur; _heap.push(ng + h(n) * 1.05, n); }
     }
@@ -276,7 +296,7 @@ function forUnitsNear(x, y, r, fn) {
   }
 }
 // sumber daya terdekat bertipe rtype
-function nearestRes(rtype, x, y, fid, maxR, avoidTerr) {
+function nearestRes(rtype, x, y, fid, maxR, avoidTerr, wr = -1) {
   let best = null, bd = Infinity;
   const gx = (x / CELL) | 0, gy = (y / CELL) | 0, maxRing = Math.ceil(maxR / CELL);
   for (let ring = 0; ring <= maxRing; ring++) {
@@ -285,6 +305,7 @@ function nearestRes(rtype, x, y, fid, maxR, avoidTerr) {
       if (Math.max(Math.abs(xx - gx), Math.abs(yy - gy)) !== ring || xx < 0 || yy < 0 || xx >= S.gw || yy >= S.gh) continue;
       for (const r of S.rgrid[yy * S.gw + xx]) {
         if (r.rtype !== rtype || r.amt <= 0 || r.claims >= RES_DEF[r.res].claims) continue;
+        if (wr >= 0 ? !boatCanReach(r, wr) : RES_DEF[r.res].boat) continue; // kapal: sumber daya di air; warga: bukan sumber daya khusus kapal
         if (r.unreach[fid] && r.unreach[fid] > S.t) continue;
         let d = dist2(r.x + 0.5, r.y + 0.5, x, y);
         const own = S.territory[tI(r.x, r.y)];
@@ -294,6 +315,13 @@ function nearestRes(rtype, x, y, fid, maxR, avoidTerr) {
     }
   }
   return best;
+}
+
+// sumber daya di air dengan tetangga perairan yang termasuk badan air wr
+function boatCanReach(r, wr) {
+  if (S.terrain[tI(r.x, r.y)] > T_SHAL) return false;
+  for (let d = 0; d < 8; d++) { const x = r.x + DX8[d], y = r.y + DY8[d]; if (inB(x, y)) { const j = tI(x, y); if (S.wregion[j] === wr && waterCost(j)) return true; } }
+  return false;
 }
 
 // ---------- Wilayah ----------

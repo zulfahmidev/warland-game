@@ -27,11 +27,11 @@ const RES_NAME = { food: 'makanan', wood: 'kayu', stone: 'batu', gold: 'emas' };
 function taskText(u) {
   const t = u.tgt;
   switch (u.state) {
-    case 'idle': return 'Menunggu tugas';
+    case 'idle': return UT[u.type].naval ? 'Berlabuh, mencari tangkapan' : 'Menunggu tugas';
     case 'wander': return u.type === 'anak' ? 'Bermain di sekitar desa' : 'Berjalan-jalan';
     case 'toRes': return t && t.res ? `Menuju ${RES_DEF[t.res].name.toLowerCase()}` : 'Mencari sumber daya';
-    case 'harvest': return t ? ({ pohon: 'Menebang pohon', batu: 'Menambang batu', emas: 'Menambang emas', semak: 'Memetik buah beri', ikan: 'Memancing ikan', bangkai: 'Mengolah hasil buruan' })[t.res] || 'Mengumpulkan' : 'Mengumpulkan';
-    case 'toDrop': return `Mengantar ${RES_NAME[u.ctype] || 'barang'} ke gudang`;
+    case 'harvest': return t ? ({ pohon: 'Menebang pohon', batu: 'Menambang batu', emas: 'Menambang emas', semak: 'Memetik buah beri', ikan: 'Memancing ikan', bangkai: 'Mengolah hasil buruan', kawanan: 'Menjala kawanan ikan', mutiara: 'Menyelam mencari mutiara' })[t.res] || 'Mengumpulkan' : 'Mengumpulkan';
+    case 'toDrop': return UT[u.type].naval ? `Berlayar pulang ke dermaga membawa ${RES_NAME[u.ctype] || 'muatan'}` : `Mengantar ${RES_NAME[u.ctype] || 'barang'} ke gudang`;
     case 'toBuild': return t ? `Menuju lokasi ${BT[t.type].name}` : 'Menuju lokasi pembangunan';
     case 'build': return t ? (t.done ? `Memperbaiki ${BT[t.type].name}` : `Membangun ${BT[t.type].name}`) : 'Membangun';
     case 'toFarm': return 'Menuju ladang';
@@ -71,7 +71,7 @@ function updateTop() {
   const compact = SW < 600, clock = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
   $('tTime').textContent = compact ? `Th${yearNum()} H${dayNum()} ${SEASON_ICON[seasonIdx()]} ${clock} ${wIcon}` : `Tahun ${yearNum()} · Hari ${dayNum()} · ${SEASON_ICON[seasonIdx()]} ${SEASONS[seasonIdx()]} · ${clock} ${wIcon}`;
   const lag = !paused && realSpeed > 0 && realSpeed < speed * 0.85; // komputer tidak sanggup secepat pilihan
-  const people = S.units.filter(u => u.f >= 0).length, tribes = S.factions.filter(f => f.alive).length;
+  const people = S.units.filter(u => u.f >= 0 && !UT[u.type].naval).length, tribes = S.factions.filter(f => f.alive).length;
   $('tPop').innerHTML = `${compact ? `👥 ${people} · 🏘️ ${tribes}` : `👥 ${people} jiwa · 🏘️ ${tribes} suku`}${lag ? ` · <span class="warnsp" title="Komputer tidak sanggup secepat ${speed}×">⚠️ ${compact ? '' : 'aktual '}${realSpeed.toFixed(1)}×</span>` : ''}`;
 }
 function updateFactions() {
@@ -85,7 +85,7 @@ function updateFactions() {
     return `<div class="fc${VIEW.focusF === f.id ? ' on' : ''}" onclick="focusFaction(${f.id})">
       <div class="fh"><span class="sw" style="background:${f.color}"></span><b>${f.name}</b><span class="age">${AGES[f.age].name}</span></div>
       <div class="mode">${f.mode}</div>${res}
-      <div class="st"><span title="Penduduk / kapasitas rumah">👥 ${f.pop || 0}/${f.popCap}</span> · <span title="Pasukan">⚔️ ${m.sold.length}</span> · <span title="Bangunan (tanpa tembok)">🏠 ${S.buildings.filter(b => b.f === f.id && !BT[b.type].wall).length}</span> · <span title="Luas wilayah (petak)">🗺️ ${f.area || 0}</span></div>
+      <div class="st"><span title="Penduduk / kapasitas rumah">👥 ${f.pop || 0}/${f.popCap}</span> · <span title="Pasukan">⚔️ ${m.sold.length}</span> · <span title="Bangunan (tanpa tembok)">🏠 ${S.buildings.filter(b => b.f === f.id && !BT[b.type].wall).length}</span> · <span title="Luas wilayah (petak)">🗺️ ${f.area || 0}</span>${m.boats && m.boats.length ? ` · <span title="Kapal">⛵ ${m.boats.length}</span>` : ''}</div>
       <div class="rs"><span title="Makanan">🍖${fmt(f.res.food)}</span> <span title="Kayu">🪵${fmt(f.res.wood)}</span> <span title="Batu">🪨${fmt(f.res.stone)}</span> <span title="Emas">🪙${fmt(f.res.gold)}</span></div>
       ${rel ? `<div class="rel">${rel}</div>` : ''}
       <div class="pers">${persLabel(f.pers)}</div></div>`;
@@ -116,7 +116,7 @@ function updateInspector() {
       <b>${s.name || U.name}</b> ${s.f >= 0 ? `<span class="muted">${s.female ? '♀' : '♂'} · hidup ${ageDays} hari</span>` : ''}<br>
       ${f ? `<span style="color:${f.color}">■</span> ${f.name} · ` : ''}<b>${role}</b>${s.type === 'kepala' ? ' 👑' : ''}</div></div>
       <div class="task">📌 ${taskText(s)}</div>
-      <div class="bars"><span>❤️</span><div class="bar"><i style="width:${s.hp / s.maxhp * 100}%;background:#5fd36e"></i></div>${s.f >= 0 ? `<span>🍖</span><div class="bar"><i style="width:${s.hunger}%;background:#e8a040"></i></div>` : ''}</div>
+      <div class="bars"><span>❤️</span><div class="bar"><i style="width:${s.hp / s.maxhp * 100}%;background:#5fd36e"></i></div>${s.f >= 0 && !U.naval ? `<span>🍖</span><div class="bar"><i style="width:${s.hunger}%;background:#e8a040"></i></div>` : ''}</div>
       <div class="muted small">${s.carry > 0 ? `Membawa ${Math.floor(s.carry)} ${RES_ICON[s.ctype]} · ` : ''}${U.dmg ? `⚔️ ${U.dmg} · 🛡️ ${U.armor}` : ''}${s.kills ? ` · 🏆 ${s.kills} kemenangan` : ''}</div>
       <div class="acts"><button onclick="toggleFollow()">${VIEW.follow ? '⏹ Berhenti ikuti' : '🎥 Ikuti'}</button><button onclick="selectObj(null)">✖</button></div>`;
     const c = $('insSpr'), x = c.getContext('2d'), spr = unitSprite(s.type, f ? f.color : '#888', s.v, false);

@@ -6,9 +6,10 @@ const anyWar = f => S.factions.some(g => g.alive && f.war[g.id]);
 const minorSite = type => !!(BT[type].wall || BT[type].bridge); // situs 1 petak: 1 tukang, tidak menahan pembangunan lain
 
 function factionMetrics(f) {
-  const m = { vill: [], kids: 0, sold: [], pop: 0, blds: {}, sites: [], repairs: [], farms: [], drops: [], barracks: [] };
+  const m = { vill: [], kids: 0, sold: [], pop: 0, blds: {}, sites: [], repairs: [], farms: [], drops: [], barracks: [], boats: [], docks: [] };
   for (const u of S.units) {
     if (u.dead || u.f !== f.id) continue;
+    if (UT[u.type].naval) { m.boats.push(u); continue; } // kapal bukan jiwa
     m.pop++;
     if (UT[u.type].mil) m.sold.push(u); else if (u.type === 'anak') m.kids++; else m.vill.push(u);
   }
@@ -21,6 +22,7 @@ function factionMetrics(f) {
     if (D.farm) m.farms.push(b);
     if (D.drop) m.drops.push(b);
     if (b.type === 'barak') m.barracks.push(b);
+    if (D.dock) m.docks.push(b);
   }
   return m;
 }
@@ -34,6 +36,7 @@ function factionThink(f) {
   planWalls(f, m);
   planBridges(f, m);
   planMilitary(f, m);
+  planFleet(f, m);
   ageUp(f, m);
   if (!f.homeT || S.t > f.homeT) { f.homeT = S.t + 5; assignHomes(f, m); }
   updateCampaign(f, m);
@@ -203,6 +206,7 @@ function findSpot(f, type) {
     }
     case 'benteng': ax = hx + dir[0] * 7; ay = hy + dir[1] * 7; r0 = 0; r1 = 7; score = (x, y) => -distf(x, y, ax, ay); break;
     case 'monumen': r0 = 4; r1 = 13; break;
+    case 'dermaga': r0 = 2; r1 = 16 + Math.sqrt(f.m.pop); allowNeutral = true; score = (x, y) => -distf(x, y, hx, hy) + rnd(0, 2); break;
     case 'balai': {
       const us = S.units.filter(u => u.f === f.id);
       if (us.length) { ax = us.reduce((s, u) => s + u.x, 0) / us.length; ay = us.reduce((s, u) => s + u.y, 0) / us.length; }
@@ -218,6 +222,7 @@ function findSpot(f, type) {
     const a = rnd(0, Math.PI * 2), r = rnd(r0, r1 * sc);
     const x = Math.floor(ax + Math.cos(a) * r - D.w / 2), y = Math.floor(ay + Math.sin(a) * r - D.h / 2);
     if (!canPlace(type, x, y, f.id, 1)) continue;
+    if (D.dock && !dockOk(x, y, D)) continue;
     const ci = tI(clamp(x + (D.w >> 1), 0, S.w - 1), clamp(y + (D.h >> 1), 0, S.h - 1)), own = S.territory[ci];
     if (own !== f.id && !(allowNeutral && own === -1)) continue;
     if (ring) { let bad = false; for (let yy = y - 1; yy <= y + D.h && !bad; yy++) for (let xx = x - 1; xx <= x + D.w; xx++) if (ring.has(yy * S.w + xx)) { bad = true; break; } if (bad) continue; }
@@ -225,6 +230,16 @@ function findSpot(f, type) {
     if (s > bs) { bs = s; best = [x, y]; }
   }
   return best;
+}
+// dermaga: minimal 2 petak air di tepinya yang termasuk laut/danau cukup luas
+function dockOk(x, y, D) {
+  let n = 0;
+  for (let yy = y - 1; yy <= y + D.h; yy++) for (let xx = x - 1; xx <= x + D.w; xx++) {
+    if (!inB(xx, yy) || (xx >= x && xx < x + D.w && yy >= y && yy < y + D.h)) continue;
+    const i = tI(xx, yy);
+    if (waterCost(i) && (S.wregionSize[S.wregion[i]] || 0) >= 60) n++;
+  }
+  return n >= 2;
 }
 function siteReachable(f, type, s) {
   const D = BT[type], hb = nearestBld(f, f.home.x, f.home.y, b => b.done && BT[b.type].drop);
@@ -245,6 +260,7 @@ function planBuildings(f, m) {
   const farmsWant = Math.floor(pop / 4.5) + ((f.foodDays || 9) < 2 ? 1 : 0);
   if (has('ladang') < farmsWant && seasonIdx() !== 3) plans.push('ladang');
   if (needGudang(f, m)) plans.push('gudang');
+  if (m.pop >= 10 && (m.blds.dermaga || 0) < (m.pop >= 45 ? 2 : 1) && !m.sites.some(b => b.type === 'dermaga') && S.t > (f.noDockT || 0)) plans.push('dermaga');
   if (!has('barak') && pop >= 9) plans.push('barak');
   if (has('barak') < 1 + Math.floor(pop / 40) && pop >= 35) plans.push('barak');
   const towersWant = pop >= 12 ? 1 + Math.floor(pop / 14) + Math.round(f.pers.def * 2) + (f.threat > 0 || anyWar(f) ? 2 : 0) : 0;
@@ -262,7 +278,7 @@ function planBuildings(f, m) {
     if (!canAfford(f, D.cost, type === 'balai' ? 0 : 40)) { addWant(f, D.cost); blocked = true; continue; }
     let spot = null;
     for (let tries = 0; tries < 3 && !spot; tries++) { const s = findSpot(f, type); if (!s) break; if (siteReachable(f, type, s)) spot = s; }
-    if (!spot) continue;
+    if (!spot) { if (type === 'dermaga') f.noDockT = S.t + 90; continue; } // tidak ada pantai yang cocok: coba lagi nanti
     pay(f, D.cost);
     placeBuilding(f, type, spot[0], spot[1]);
     nonWall++; placed++;
@@ -370,6 +386,19 @@ function findBridgeSpot(f) {
     }
   }
   return best;
+}
+
+// ---------- Armada ----------
+function planFleet(f, m) {
+  if (!m.docks.length) return;
+  const fishers = m.boats.filter(u => UT[u.type].fishing).length;
+  const queued = m.docks.reduce((s, b) => s + b.queue.filter(q => q.type === 'perahu').length, 0);
+  if (fishers + queued >= Math.min(6, 1 + Math.floor(m.pop / 10))) return;
+  const dock = m.docks.find(b => b.queue.length < 2);
+  if (!dock) return;
+  const cost = UT.perahu.cost;
+  if (canAfford(f, cost, 30)) { pay(f, cost); dock.queue.push({ type: 'perahu', t: UT.perahu.time }); }
+  else addWant(f, cost);
 }
 
 // ---------- Militer ----------

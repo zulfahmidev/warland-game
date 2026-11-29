@@ -134,13 +134,15 @@ function bar(x, y, w, p, col) {
 }
 function drawRes(r) {
   const winter = seasonIdx() === 3;
-  const spr = resSprite(r.res, r.res === 'pohon' ? r.variant : r.res === 'ikan' ? ((S.t * 0.5 + r.id) % 6 < 2 ? 1 : 0) : r.variant, winter && (r.res === 'pohon' || r.res === 'semak'));
-  const x = r.x * TS + TS / 2 - spr.width / 2, y = r.res === 'ikan' ? r.y * TS + 4 : r.y * TS + TS - spr.height + 1;
+  const water = r.res === 'ikan' || r.res === 'kawanan' || r.res === 'mutiara', blink = (S.t * 0.5 + r.id) % 6 < 2 ? 1 : 0;
+  const spr = resSprite(r.res, r.res === 'pohon' ? r.variant : water ? (r.res === 'mutiara' ? (r.amt > r.max * 0.25 ? 1 : 0) : blink) : r.variant, winter && (r.res === 'pohon' || r.res === 'semak'));
+  const x = r.x * TS + TS / 2 - spr.width / 2, y = water ? r.y * TS + TS / 2 - spr.height / 2 + 1 : r.y * TS + TS - spr.height + 1;
   ctx.drawImage(spr, Math.round(x), Math.round(y));
   if (r === VIEW.sel) { ctx.strokeStyle = '#ffe066'; ctx.lineWidth = 1; ctx.strokeRect(r.x * TS, r.y * TS, TS, TS); }
 }
 const TOOL_COL = { wood: '#9a9aa2', stone: '#7a7a82', gold: '#7a7a82', food: '#9a9aa2' };
 function drawUnit(u) {
+  if (UT[u.type].naval) return drawBoat(u);
   const f = u.f >= 0 ? S.factions[u.f] : null;
   const walk = u.moving && (Math.floor(u.anim) % 2 === 1);
   const spr = unitSprite(u.type, f ? f.color : '#888', u.v, walk);
@@ -177,6 +179,27 @@ function drawUnit(u) {
   if (u.carry > 0) { ctx.fillStyle = CARRY_COL[u.ctype] || '#fff'; ctx.fillRect(Math.round(cx - 1.5), Math.round(by - spr.height - 4), 3, 3); }
   if (sleepOut) { ctx.fillStyle = '#fff'; ctx.font = '5px monospace'; ctx.fillText('z', cx + 3, by - 8 - (S.t * 2 % 3)); }
   if (u.hp < u.maxhp && CAM.z > 1.1) bar(cx - 5, by - spr.height - 2, 10, u.hp / u.maxhp);
+}
+
+// kapal: terayun ombak, riak di belakang saat bergerak
+function drawBoat(u) {
+  const f = S.factions[u.f], spr = unitSprite(u.type, f ? f.color : '#888', 0, false);
+  const [ix, iy] = interpPos(u.px, u.py, u.x, u.y, VIEW.alpha);
+  const bob = Math.sin(S.t * 2.6 + u.id) * 0.7, cx = ix * TS, by = iy * TS + 5 + bob;
+  if (u.moving) {
+    ctx.strokeStyle = 'rgba(220,240,255,.55)'; ctx.lineWidth = 1; ctx.beginPath();
+    const back = -u.face * spr.width * 0.5;
+    ctx.moveTo(cx + back * 0.6, by - 1); ctx.lineTo(cx + back * 1.6, by - 3);
+    ctx.moveTo(cx + back * 0.6, by + 1); ctx.lineTo(cx + back * 1.6, by + 3);
+    ctx.stroke();
+  }
+  if (u === VIEW.sel) { ctx.strokeStyle = '#ffe066'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(cx, by - 1, spr.width * 0.6, 3.5, 0, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.save(); ctx.translate(Math.round(cx), Math.round(by));
+  if (u.face < 0) ctx.scale(-1, 1);
+  ctx.drawImage(spr, -Math.floor(spr.width / 2), -spr.height);
+  ctx.restore();
+  if (u.carry > 0) { ctx.fillStyle = CARRY_COL[u.ctype] || '#fff'; ctx.fillRect(Math.round(cx - 1.5), Math.round(by - spr.height - 4), 3, 3); }
+  if (u.hp < u.maxhp && CAM.z > 1.1) bar(cx - 6, by - spr.height - 2, 12, u.hp / u.maxhp);
 }
 
 // ---------- Cahaya malam ----------

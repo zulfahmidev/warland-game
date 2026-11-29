@@ -15,6 +15,7 @@ const BT = {
   tembok:  { name: 'Tembok',          w: 1, h: 1, hp: 260,  cost: { wood: 6 },   time: 5, wall: true, armor: 2 },
   gerbang: { name: 'Gerbang',         w: 1, h: 1, hp: 420,  cost: { wood: 12, stone: 6 }, time: 8, wall: true, gate: true, armor: 3 },
   benteng: { name: 'Benteng',         w: 3, h: 3, hp: 2600, cost: { stone: 320, wood: 120, gold: 60 }, time: 80, age: 1, influence: 12, armor: 6, shoot: { r: 8.5, dmg: 11, cd: 1 }, light: true, drop: true, shelter: 16 },
+  dermaga:  { name: 'Dermaga',         w: 2, h: 2, hp: 650, cost: { wood: 120 }, time: 28, drop: true, dock: true, influence: 6, armor: 2, light: true },
   jembatan: { name: 'Jembatan',       w: 1, h: 1, hp: 300,  cost: { wood: 25 },  time: 9, bridge: true, armor: 1 },
   monumen: { name: 'Monumen Agung',   w: 3, h: 3, hp: 3200, cost: { stone: 450, gold: 350, wood: 200 }, time: 140, age: 2, influence: 16, armor: 6, light: true },
 };
@@ -25,6 +26,7 @@ const UT = {
   pemanah:  { name: 'Pemanah',     hp: 60,  dmg: 7,  armor: 0, range: 6.5, cd: 1.6, speed: 2.3, cost: { food: 45, wood: 45, gold: 10 }, time: 16, mil: true, ranged: true, bld: 0.25, val: 0.9 },
   ksatria:  { name: 'Ksatria',     hp: 160, dmg: 14, armor: 3, range: 1.3, cd: 1.1, speed: 3.6, cost: { food: 90, gold: 70 }, time: 24, mil: true, age: 1, bld: 0.5, val: 1.8 },
   kepala:   { name: 'Kepala Suku', hp: 200, dmg: 13, armor: 3, range: 1.2, cd: 1.0, speed: 2.2, mil: true, leader: true, bld: 0.6, val: 1.5 },
+  perahu:   { name: 'Perahu Nelayan', hp: 70, dmg: 0, armor: 0, speed: 2.4, cost: { wood: 50 }, time: 14, naval: true, fishing: true },
   rusa:     { name: 'Rusa',        hp: 25,  dmg: 0,  armor: 0, speed: 2.7 },
 };
 const AGES = [
@@ -65,7 +67,7 @@ function makeFaction(def, x, y, nomad, id, t) {
     res: { food: 260, wood: 220, stone: 60, gold: 40 }, age: 0, research: null, alive: true, leader: null, leaderT: 0,
     relations: {}, war: {}, warStart: {}, peaceUntil: {}, allies: {}, warLoss: {}, grievance: {}, met: {},
     campaign: null, campaignCD: DAY * 1.5, alarm: null, threat: 0, mode: 'Mendirikan desa', want: { wood: 0, stone: 0, gold: 0 },
-    stats: { born: 0, died: 0, kills: 0, built: 0, maxPop: 0, founded: t }, home: { x: x + 0.5, y: y + 0.5 }, popCap: 0,
+    stats: { born: 0, died: 0, kills: 0, built: 0, maxPop: 0, founded: t, fish: 0 }, home: { x: x + 0.5, y: y + 0.5 }, popCap: 0,
     birthT: t + 20, nextThink: rnd(0, 1), nextDiplo: rnd(0, 3), wallPlan: null, camp: null, scarce: {}, area: 0, posts: [], m: null,
     famineT: 0, born: t,
   };
@@ -120,7 +122,7 @@ function canPlace(type, x, y, fid, margin = 1) {
       if (!TER_COST[S.terrain[i]] || b >= 0) return false;
       const o = S.territory[i];
       if (o >= 0 && o !== fid) return false;
-    } else if (b >= 0 || (margin && !TER_COST[S.terrain[i]] && !D.wall)) { if (b < 0) return false; const e = S.byId.get(b); if (!e || e.kind === 'res' || !BT[e.type].wall) return false; }
+    } else if (b >= 0 || (margin && !TER_COST[S.terrain[i]] && !D.wall && !D.dock)) { if (b < 0) return false; const e = S.byId.get(b); if (!e || e.kind === 'res' || !BT[e.type].wall) return false; }
   }
   return true;
 }
@@ -194,7 +196,7 @@ const nearestDrop = (f, x, y) => nearestBld(f, x, y, b => b.done && BT[b.type].d
 // ---------- Unit ----------
 function spawnUnit(f, type, x, y) {
   const u = makeUnit(f ? f.id : -1, type, x, y, S.nextId++, S.t);
-  const tile = findFreeNear(x, y, u.f);
+  const tile = UT[type].naval ? findFreeWater(x, y) : findFreeNear(x, y, u.f);
   u.x = tile[0]; u.y = tile[1];
   S.units.push(u); S.byId.set(u.id, u);
   if (f) f.stats.born++;
@@ -225,7 +227,7 @@ function killUnit(u, killer) {
       const kf = S.factions[killer.f]; kf.stats.kills++; killer.kills++;
       f.warLoss[killer.f] = (f.warLoss[killer.f] || 0) + (UT[u.type].mil ? 1 : 0.5);
     }
-    S.marks.push({ x: u.x, y: u.y, t: S.t, kind: 'makam' });
+    if (!UT[u.type].naval) S.marks.push({ x: u.x, y: u.y, t: S.t, kind: 'makam' });
     if (u.type === 'kepala') {
       f.leader = null; f.leaderT = S.t + 45;
       playSfx('leader');
@@ -247,7 +249,7 @@ function setTask(u, state, tgt) { u.state = state; u.tgt = tgt; u.path = null; u
 // ---------- Pergerakan ----------
 function pathTo(u, goalFn, tx, ty, breach, maxNodes) {
   if (S.pathBudget <= 0) { u.wait = 0.2; return 'wait'; }
-  const p = findPath(Math.floor(u.x), Math.floor(u.y), goalFn, tx, ty, u.f, breach, maxNodes || 5000);
+  const p = findPath(Math.floor(u.x), Math.floor(u.y), goalFn, tx, ty, u.f, breach, maxNodes || 5000, !!UT[u.type].naval);
   if (!p) return 'fail';
   u.path = p; u.pi = 0; u.breach = !!breach;
   return 'ok';
@@ -256,14 +258,15 @@ function pathTo(u, goalFn, tx, ty, breach, maxNodes) {
 function stepMove(u, dt) {
   if (!u.path || u.pi >= u.path.length) { u.moving = false; return 1; }
   const i = u.path[u.pi], W = S.w;
-  if (!tileCost(i, u.f, false)) {
+  const naval = !!UT[u.type].naval;
+  if (naval ? !waterCost(i) : !tileCost(i, u.f, false)) {
     const e = S.byId.get(S.block[i]);
-    if (e && e.kind === 'bld' && hostile(u.f, e.f)) { u.blockB = e; u.moving = false; return 3; }
+    if (!naval && e && e.kind === 'bld' && hostile(u.f, e.f)) { u.blockB = e; u.moving = false; return 3; }
     u.path = null; u.moving = false; return 2;
   }
   const tx = i % W + 0.5, ty = ((i / W) | 0) + 0.5;
   const cur = S.terrain[tI(clamp(Math.floor(u.x), 0, W - 1), clamp(Math.floor(u.y), 0, S.h - 1))];
-  let sp = UT[u.type].speed / (TER_COST[cur] || 1) * (u.carry ? 0.9 : 1);
+  let sp = UT[u.type].speed / (naval ? 1 : TER_COST[cur] || 1) * (u.carry && !naval ? 0.9 : 1);
   if (S.weather.type === 'salju') sp *= 0.85;
   const dx = tx - u.x, dy = ty - u.y, d = Math.sqrt(dx * dx + dy * dy), step = sp * dt;
   if (Math.abs(dx) > 0.05) u.face = dx > 0 ? 1 : -1;
@@ -274,8 +277,9 @@ function stepMove(u, dt) {
 }
 function unstick(u) {
   const x = Math.floor(u.x), y = Math.floor(u.y);
-  if (inB(x, y) && tileCost(tI(x, y), u.f, false)) return;
-  const t = findFreeNear(u.x, u.y, u.f);
+  const naval = !!UT[u.type].naval;
+  if (inB(x, y) && (naval ? waterCost(tI(x, y)) : tileCost(tI(x, y), u.f, false))) return;
+  const t = naval ? findFreeWater(u.x, u.y) : findFreeNear(u.x, u.y, u.f);
   u.x = t[0]; u.y = t[1]; u.path = null;
 }
 
@@ -400,7 +404,7 @@ function updateVillager(u, f, dt) {
     }
     case 'harvest': {
       const r = u.tgt;
-      if (!r || r.dead || r.amt <= 0) { releaseTarget(u); if (r && !r.dead && r.res !== 'semak' && r.res !== 'ikan' && r.amt <= 0) removeRes(r); u.state = u.carry ? 'toDrop' : 'idle'; u.path = null; return; }
+      if (!r || r.dead || r.amt <= 0) { releaseTarget(u); if (r && !r.dead && !RES_DEF[r.res].regrow && r.amt <= 0) removeRes(r); u.state = u.carry ? 'toDrop' : 'idle'; u.path = null; return; }
       if (distf(u.x, u.y, r.x + 0.5, r.y + 0.5) > 1.8) { u.state = 'toRes'; u.path = null; return; }
       u.face = r.x + 0.5 > u.x ? 1 : -1;
       u.atk = 0.3;
@@ -409,7 +413,7 @@ function updateVillager(u, f, dt) {
       if (chance(dt * 1.5) && r.rtype !== 'food') playSfx(r.rtype === 'wood' ? 'chop' : 'mine', r.x + 0.5, r.y + 0.5);
       if (chance(dt * 1.5)) S.particles.push({ x: r.x + 0.5, y: r.y + 0.3, vx: rnd(-1, 1), vy: rnd(-2, -0.5), life: 0.4, col: r.rtype === 'wood' ? '#c89a5a' : r.rtype === 'food' ? '#d8343a' : r.rtype === 'gold' ? '#f5cd3a' : '#b0b0b0', g: 6 });
       if (r.res === 'semak' && r.amt < 8) r.variant = 0;
-      const keepNode = r.res === 'semak' || r.res === 'ikan';
+      const keepNode = !!RES_DEF[r.res].regrow;
       if (u.carry >= carryCap(f) || r.amt <= 0) {
         const own = S.territory[tI(r.x, r.y)];
         if (own >= 0 && own !== u.f && !hostile(u.f, own)) S.factions[own].grievance[u.f] = (S.factions[own].grievance[u.f] || 0) + 1;
@@ -678,6 +682,88 @@ function updateSoldier(u, f, dt) {
   }
 }
 
+// ---------- Kapal ----------
+const BOAT_CAP = 25;
+const boatWr = u => S.wregion ? S.wregion[tI(clamp(Math.floor(u.x), 0, S.w - 1), clamp(Math.floor(u.y), 0, S.h - 1))] : -1;
+// petak air di tepi bangunan (dermaga) pada badan air wr — atau badan air terbesar bila wr < 0
+function dockWater(b, wr = -1) {
+  let best = null, bs = -1;
+  for (let yy = b.y - 1; yy <= b.y + b.h; yy++) for (let xx = b.x - 1; xx <= b.x + b.w; xx++) {
+    if (!inB(xx, yy) || (xx >= b.x && xx < b.x + b.w && yy >= b.y && yy < b.y + b.h)) continue;
+    const i = tI(xx, yy);
+    if (!waterCost(i) || (wr >= 0 && S.wregion[i] !== wr)) continue;
+    const s = S.wregionSize[S.wregion[i]] || 0;
+    if (s > bs) { bs = s; best = [xx + 0.5, yy + 0.5]; }
+  }
+  return best;
+}
+function nearestDock(f, x, y, wr) {
+  let best = null, bd = Infinity;
+  for (const b of S.buildings) {
+    if (b.f !== f.id || !b.done || !BT[b.type].dock || !dockWater(b, wr)) continue;
+    const d = dist2(b.x + 1, b.y + 1, x, y);
+    if (d < bd) { bd = d; best = b; }
+  }
+  return best;
+}
+function updateBoat(u, f, dt) {
+  if (UT[u.type].fishing) updateFishingBoat(u, f, dt);
+}
+function updateFishingBoat(u, f, dt) {
+  const wr = boatWr(u);
+  switch (u.state) {
+    case 'idle': {
+      if (u.carry >= 1) { setTask(u, 'toDrop', null); return; }
+      if (u.wait > 0) return;
+      const r = nearestRes('food', u.x, u.y, f.id, 45, true, wr) || nearestRes('gold', u.x, u.y, f.id, 45, true, wr);
+      if (!r) { u.wait = 4; return; }
+      r.claims++; setTask(u, 'toRes', r); u.claimed = true;
+      return;
+    }
+    case 'toRes': {
+      const r = u.tgt;
+      if (!r || r.dead || r.amt <= 0) { releaseTarget(u); u.state = 'idle'; return; }
+      if (!u.path) {
+        if (u.wait > 0) return;
+        if (pathTo(u, goalAdj(r.x, r.y, 1, 1, false), r.x, r.y, false, 7000) === 'fail') { r.unreach[u.f] = S.t + 60; releaseTarget(u); u.state = 'idle'; u.wait = 2; }
+        return;
+      }
+      const m = stepMove(u, dt);
+      if (m === 1) u.state = 'harvest'; else if (m === 2) u.path = null;
+      return;
+    }
+    case 'harvest': {
+      const r = u.tgt;
+      if (!r || r.dead || r.amt <= 0 || distf(u.x, u.y, r.x + 0.5, r.y + 0.5) > 1.9) { releaseTarget(u); u.state = u.carry >= 1 ? 'toDrop' : 'idle'; u.path = null; return; }
+      const amt = Math.min(r.amt, (r.rtype === 'gold' ? 0.5 : 1.1) * (1 + 0.15 * f.age) * dt);
+      r.amt -= amt; u.carry += amt; u.ctype = r.rtype; u.atk = 0.3; u.face = r.x + 0.5 > u.x ? 1 : -1;
+      if (chance(dt * 1.5)) S.particles.push({ x: r.x + 0.5, y: r.y + 0.4, vx: rnd(-1, 1), vy: rnd(-1.8, -0.6), life: 0.4, col: r.rtype === 'gold' ? '#f5e6a0' : '#bfe4ff', g: 6 });
+      if (u.carry >= BOAT_CAP || r.amt <= 0) { if (r.amt <= 0) releaseTarget(u); u.state = 'toDrop'; u.path = null; }
+      return;
+    }
+    case 'toDrop': {
+      if (!u.dropB || u.dropB.dead) { u.dropB = nearestDock(f, u.x, u.y, wr); u.path = null; }
+      const b = u.dropB;
+      if (!b) { u.moving = false; u.wait = 5; return; }
+      if (!u.path) {
+        if (u.wait > 0) return;
+        if (pathTo(u, goalAdj(b.x, b.y, b.w, b.h, false), b.x, b.y, false, 9000) === 'fail') { u.dropB = null; u.wait = 3; }
+        return;
+      }
+      const m = stepMove(u, dt);
+      if (m === 1) {
+        const n = Math.floor(u.carry);
+        if (n > 0 && u.ctype) { f.res[u.ctype] += n; if (u.ctype === 'food') f.stats.fish = (f.stats.fish || 0) + n; }
+        u.carry = 0; u.dropB = null; u.path = null;
+        const r = u.tgt;
+        if (r && !r.dead && r.amt > 0 && u.claimed) u.state = 'toRes'; else { releaseTarget(u); u.tgt = null; u.state = 'idle'; }
+      } else if (m === 2) u.path = null;
+      return;
+    }
+    default: u.state = 'idle';
+  }
+}
+
 // ---------- Hewan ----------
 function updateAnimal(u, dt) {
   if (u.thinkT <= 0) {
@@ -703,6 +789,7 @@ function updateUnit(u, dt) {
   if (u.wait > 0) u.wait -= dt;
   if (u.f < 0) { updateAnimal(u, dt); return; }
   const f = S.factions[u.f];
+  if (UT[u.type].naval) { u.stuckT -= dt; if (u.stuckT <= 0) { u.stuckT = 1; unstick(u); } updateBoat(u, f, dt); return; }
   // kebutuhan
   const ws = seasonIdx() === 3 ? 1.15 : 1;
   u.hunger -= dt * 100 / (DAY * 1.15) * ws * (u.hidden ? 0.6 : 1);
@@ -747,7 +834,7 @@ function updateBuilding(b, dt) {
     q.t -= dt;
     if (q.t <= 0) {
       b.queue.shift();
-      const d = doorTile(b, b.f);
+      const d = BT[b.type].dock ? dockWater(b) || doorTile(b, b.f) : doorTile(b, b.f);
       const u = spawnUnit(f, q.type, d[0], d[1]);
       u.name = (u.female ? pick(NAMES_F) : pick(NAMES_M));
     }
@@ -800,6 +887,7 @@ function worldSecond() {
   for (const r of S.resources) {
     if (r.res === 'semak' && sIdx !== 3 && r.amt < r.max) { r.amt = Math.min(r.max, r.amt + 0.12); if (r.amt > 15) r.variant = 1; }
     else if (r.res === 'ikan' && r.amt < r.max) r.amt = Math.min(r.max, r.amt + (sIdx === 3 ? 0.08 : 0.2));
+    else if (RES_DEF[r.res].boat && r.amt < r.max) r.amt = Math.min(r.max, r.amt + RES_DEF[r.res].rate * (sIdx === 3 ? 0.4 : 1));
     else if (r.res === 'bangkai') { r.amt -= 0.15; if (r.amt <= 0 || S.t - r.born > DAY * 2) r.amt = 0; }
   }
   for (const r of S.resources.slice()) if (r.res === 'bangkai' && r.amt <= 0 && r.claims === 0) removeRes(r);
@@ -823,13 +911,13 @@ function spawnHerd() {
 
 // ---------- Kelahiran & penelitian ----------
 function factionSecond(f) {
-  const pop = S.units.filter(u => u.f === f.id).length;
+  const pop = S.units.filter(u => u.f === f.id && !UT[u.type].naval).length; // kapal bukan jiwa
   f.pop = pop;
   f.stats.maxPop = Math.max(f.stats.maxPop, pop);
   const balai = nearestBld(f, f.home.x, f.home.y, b => b.done && b.type === 'balai');
   if (balai) { f.home.x = balai.x + 1.5; f.home.y = balai.y + 1.5; f.camp = null; }
   const sI = seasonIdx(), needFood = 120 + pop * (sI === 2 ? 26 : sI === 3 ? 16 : 11);
-  const civ = S.units.filter(u => u.f === f.id && !UT[u.type].mil).length, maxCiv = 50 + f.age * 12;
+  const civ = S.units.filter(u => u.f === f.id && !UT[u.type].mil && !UT[u.type].naval).length, maxCiv = 50 + f.age * 12;
   if (balai && pop < f.popCap && civ < maxCiv && f.res.food >= needFood && S.t >= f.birthT) {
     f.res.food -= 50;
     const d = doorTile(balai, f.id);
