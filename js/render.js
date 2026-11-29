@@ -270,7 +270,10 @@ function render(rdt) {
   ctx.fillStyle = '#0b1622'; ctx.fillRect(0, 0, cv.width, cv.height);
   if (!S || !terrainCv) return;
   const z = CAM.z;
-  ctx.imageSmoothingEnabled = false;
+  // diperbesar jauh: piksel tajam. Zoom jauh (skala layar < 2 piksel per piksel peta): tanpa penghalusan, piksel yang
+  // terambil berganti tiap kamera bergeser sepersekian piksel → gambar berkedip/bergetar saat kamera sinema meluncur
+  // pelan (terukur 5–15× lebih banyak piksel meloncat). Maka haluskan di bawah skala 2.
+  ctx.imageSmoothingEnabled = z * DPR < 2;
   ctx.setTransform(DPR * z, 0, 0, DPR * z, DPR * (SW / 2 - CAM.x * z), DPR * (SH / 2 - CAM.y * z));
   const vx0 = CAM.x - SW / 2 / z, vy0 = CAM.y - SH / 2 / z, vx1 = CAM.x + SW / 2 / z, vy1 = CAM.y + SH / 2 / z;
   const sx = clamp(Math.floor(vx0) - 2, 0, terrainCv.width), sy = clamp(Math.floor(vy0) - 2, 0, terrainCv.height);

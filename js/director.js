@@ -116,6 +116,9 @@ function dirApplyCamera(rdt) {
   let tx, ty;
   if (s.follow != null) { const u = followTarget(s); if (!u) return; const p = typeof interpPos === 'function' && typeof VIEW !== 'undefined' ? interpPos(u.px, u.py, u.x, u.y, VIEW.alpha) : [u.x, u.y]; tx = p[0] * TS; ty = p[1] * TS; }
   else { tx = s.x * TS; ty = s.y * TS; }
+  // sasaran dekat tepi dunia: batas peta menahan kamera sebelum tepat di atasnya. Tuju titik terdekat yang bisa dicapai
+  // pada zoom adegan; tanpa ini jaraknya tak pernah habis → kamera terus mundur ke zoom terjauh sambil merayap (bergetar).
+  [tx, ty] = clampCamPos(tx, ty, s.z, SW, SH, S.w * TS, S.h * TS);
   const dx = tx - CAM.x, dy = ty - CAM.y, d = Math.hypot(dx, dy), half = Math.min(SW, SH) / 2 / CAM.z;
   let tz = s.z;
   if (d > half * 1.2) tz = Math.min(tz, clamp(Math.min(SW, SH) / (d * 2.4), 0.45, s.z));

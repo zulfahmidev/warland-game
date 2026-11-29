@@ -46,4 +46,15 @@ assert(cam.z < 2, 'camera zooms out while travelling far');
 c.run('for (let i = 0; i < 200; i++) dirApplyCamera(0.05)');
 const near = J('CAM');
 assert(Math.abs(near.x - 1600) < 20 && Math.abs(near.z - 2.3) < 0.1, 'camera arrives and settles: ' + JSON.stringify(near));
+
+// 6) sasaran di tepi dunia: batas peta (clampCam) menahan kamera sebelum tepat di atas sasaran.
+// Kamera harus tetap mendekat ke zoom adegan, bukan terus mundur sampai zoom paling jauh sambil merayap (tampak bergetar).
+for (const [tx, ty] of [[1, 42], [119, 42], [60, 0.5], [2, 83]]) {
+  c.run(`CAM.x = 60 * TS; CAM.y = 42 * TS; CAM.z = 1.5; DIR.shot = { kind: "village", x: ${tx}, y: ${ty}, z: 1.7, dur: 99, start: DIR.t };
+    for (let i = 0; i < 600; i++) { dirApplyCamera(1 / 60); [CAM.x, CAM.y] = clampCamPos(CAM.x, CAM.y, CAM.z, SW, SH, S.w * TS, S.h * TS); }`);
+  const e = J('CAM');
+  assert(Math.abs(e.z - 1.7) < 0.05, `edge target (${tx},${ty}) settles at the shot zoom, not zoomed out: ` + JSON.stringify(e));
+  const vis = J(`(() => { const hw = SW / 2 / CAM.z, hh = SH / 2 / CAM.z; return Math.abs(${tx} * TS - CAM.x) <= hw && Math.abs(${ty} * TS - CAM.y) <= hh; })()`);
+  assert(vis, `edge target (${tx},${ty}) is on screen`);
+}
 console.log('director OK');
