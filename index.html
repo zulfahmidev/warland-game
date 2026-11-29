@@ -26,7 +26,7 @@
   .side h3{margin:0;padding:10px 12px;font-size:13px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);cursor:pointer;user-select:none}
   .side .body{overflow:auto;padding:8px;flex:1}
   .side.collapsed{bottom:auto} .side.collapsed .body{display:none}
-  #left{left:10px} #right{right:10px;bottom:auto;max-height:calc(100vh - 230px)}
+  #left{left:10px;bottom:auto;max-height:calc(100vh - 62px)} #right{right:10px;bottom:auto;max-height:calc(100vh - 230px)}
   .fc{background:rgba(255,255,255,.035);border:1px solid var(--line);border-radius:10px;padding:8px 9px;margin-bottom:6px;cursor:pointer}
   .fc:hover{background:rgba(255,255,255,.07)} .fc.on{border-color:rgba(240,179,64,.6)}
   .fc.dead{opacity:.45;cursor:default}
@@ -34,7 +34,9 @@
   .sw{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid rgba(255,255,255,.5);flex:none;margin-right:4px;vertical-align:middle}
   .age{font-size:11px;color:var(--accent);white-space:nowrap}
   .mode{font-size:12px;color:#cfd8e3;margin:3px 0}
-  .st,.rs{font-size:12px;color:var(--muted)}
+  .st,.rs{font-size:12px;color:var(--muted)} .st span,.rs span{cursor:help}
+  .tbtn:hover,.grp button:hover{background:rgba(255,255,255,.08)} .grp button.on:hover{background:var(--accent)}
+  .warnsp{color:#ff9b6a;font-weight:700}
   .rel{margin-top:4px;display:flex;flex-wrap:wrap;gap:3px}
   .tag{font-size:11px;border:1px solid;border-radius:999px;padding:1px 6px}
   .tag.war{background:rgba(220,60,50,.15)} .tag.ally{background:rgba(80,180,120,.12)}
@@ -70,8 +72,30 @@
   .tbl{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
   .tbl th,.tbl td{padding:6px 7px;border-bottom:1px solid var(--line);text-align:left}
   .tbl th{color:var(--muted);font-weight:600;font-size:12px}
+  /* menu utama / menu jeda */
+  #menu{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(4,8,14,.62);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}
+  #menu.fresh{background:radial-gradient(1200px 700px at 30% 20%,#1d3a2a 0%,transparent 60%),radial-gradient(900px 600px at 80% 90%,#16304d 0%,transparent 55%),#0b1622}
+  .mpanel{width:100%;max-width:440px;max-height:100%;overflow:auto;background:rgba(15,21,30,.94);border:1px solid var(--line);border-radius:20px;padding:26px 24px;box-shadow:0 30px 80px rgba(0,0,0,.55);font-size:14px;line-height:1.5}
+  .mpanel.wide{max-width:760px}
+  .mtitle{font-size:30px;font-weight:900;letter-spacing:.3px;margin:0}
+  .msub{color:var(--muted);margin:4px 0 18px}
+  .mstate{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin-bottom:14px;font-size:13px}
+  .mlist{display:flex;flex-direction:column;gap:8px}
+  .mbtn{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:#1b2431;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-weight:700;font-size:15px;transition:background .15s,border-color .15s,transform .1s}
+  .mbtn:hover{background:#243042;border-color:rgba(240,179,64,.45)} .mbtn:active{transform:scale(.99)}
+  .mbtn.primary{background:var(--accent);color:#2a1a00;border-color:var(--accent)} .mbtn.primary:hover{background:#f5c25e}
+  .mbtn .ic{font-size:20px;width:26px;text-align:center} .mbtn small{display:block;font-weight:500;font-size:12px;opacity:.75}
+  .mpanel .form{display:grid;grid-template-columns:1fr 1fr;gap:12px} .mpanel .form select,.mpanel .form input{width:100%}
+  .mfoot{margin-top:16px;color:var(--muted);font-size:12px;text-align:center}
+  .mback{background:transparent;border:0;color:var(--muted);padding:0;margin-bottom:10px;font-weight:700} .mback:hover{color:var(--ink)}
+  #pausedBadge{position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:5;background:rgba(240,179,64,.95);color:#2a1a00;font-weight:800;border-radius:999px;padding:5px 14px;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+  #toasts{position:fixed;top:92px;left:50%;transform:translateX(-50%);z-index:6;display:flex;flex-direction:column;gap:6px;align-items:center;width:min(520px,calc(100vw - 24px));pointer-events:none}
+  .toast{pointer-events:auto;cursor:pointer;background:rgba(14,19,27,.95);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:8px 12px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.4);animation:tin .25s ease-out;transition:opacity .4s}
+  .toast.out{opacity:0}
+  @keyframes tin{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+  @media (max-width:1500px){ #top .lbl{display:none} }
   @media (max-width:900px){ .side{width:240px} #right{display:none} }
-  @media (max-width:600px){ #left{top:auto;bottom:10px;max-height:40vh;width:calc(100vw - 20px)} #left.collapsed{bottom:10px} #br{bottom:auto;top:96px} #insp{bottom:auto;top:96px} #top .title{display:none} }
+  @media (max-width:600px){ #left{top:auto;bottom:10px;max-height:40vh;width:calc(100vw - 20px)} #left.collapsed{bottom:10px} #br{bottom:auto;top:96px} #insp{bottom:auto;top:96px} #top .title{display:none} #pausedBadge{top:96px} #toasts{top:130px} .mtitle{font-size:24px} }
 </style>
 </head>
 <body>
@@ -89,19 +113,20 @@
     <button data-sp="8" onclick="setSpeed(8)">8×</button>
     <button data-sp="16" onclick="setSpeed(16)">16×</button>
   </div>
-  <button class="tbtn" id="bTerr" onclick="VIEW.showTerr=!VIEW.showTerr;syncToggles()" title="Tampilkan wilayah (T)">🗺️ Wilayah</button>
-  <button class="tbtn" id="bLbl" onclick="VIEW.showLabels=!VIEW.showLabels;syncToggles()">🏷️ Label</button>
+  <button class="tbtn" id="bTerr" onclick="VIEW.showTerr=!VIEW.showTerr;syncToggles()" title="Tampilkan wilayah (T)">🗺️<span class="lbl"> Wilayah</span></button>
+  <button class="tbtn" id="bLbl" onclick="VIEW.showLabels=!VIEW.showLabels;syncToggles()" title="Label desa">🏷️<span class="lbl"> Label</span></button>
   <button class="tbtn" id="bSnd" onclick="toggleMute()" title="Suara (M)">🔊</button>
-  <button class="tbtn" onclick="openStats()">📈 Statistik</button>
-  <button class="tbtn" onclick="openNewWorld()">🌱 Dunia Baru</button>
-  <button class="tbtn" onclick="openSaveMenu()" title="Unduh / buka file dunia">💾 Dunia</button>
-  <button class="tbtn" onclick="openHelp()">❔</button>
+  <button class="tbtn" onclick="openStats()" title="Statistik dunia">📈<span class="lbl"> Statistik</span></button>
+  <button class="tbtn" onclick="openMenu()" title="Menu (Esc)">☰ Menu</button>
 </div>
 <div id="left" class="side"><h3 onclick="togglePanel('left')">🏘️ Suku-suku <span class="muted">▾</span></h3><div class="body" id="facList"></div></div>
 <div id="right" class="side"><h3 onclick="togglePanel('right')">📜 Kronik Dunia <span class="muted">▾</span></h3><div class="body" id="chron"></div></div>
 <div id="insp" class="hidden"></div>
+<div id="pausedBadge" class="hidden">⏸ Dijeda — tekan Spasi untuk lanjut</div>
+<div id="toasts"></div>
 <div id="br"><canvas id="mini"></canvas></div>
 <input type="file" id="fileIn" accept=".json,application/json" class="hidden">
+<div id="menu" class="hidden"><div id="menuBody" class="mpanel"></div></div>
 <div id="modal" class="hidden"><div id="modalBody" class="panel"></div></div>
 
 <script src="js/util.js"></script>

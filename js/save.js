@@ -92,6 +92,14 @@ function parseSave(text) {
   const meta = { year: num(m.year), day: num(m.day), factions: num(m.factions), pop: num(m.pop), w: num(m.w), h: num(m.h) };
   return { meta, data: o.data, extra: o.extra && typeof o.extra === 'object' ? o.extra : {} };
 }
+// diperiksa sebelum file dibaca
+const SAVE_MAX_BYTES = 25 * 1024 * 1024;
+function saveFileProblem(size) {
+  if (!(size > 0)) return 'File kosong.';
+  if (size > SAVE_MAX_BYTES) return `File terlalu besar (${(size / 1048576).toFixed(0)} MB) — file dunia biasanya di bawah 3 MB.`;
+  return null;
+}
+
 // ---------- Validasi isi file ----------
 const okNum = v => typeof v === 'number' && Number.isFinite(v);
 function validateWorld(ns) {

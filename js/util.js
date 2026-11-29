@@ -9,6 +9,11 @@ const chance = p => Math.random() < p;
 const dist2 = (ax, ay, bx, by) => (ax - bx) * (ax - bx) + (ay - by) * (ay - by);
 const distf = (ax, ay, bx, by) => Math.sqrt(dist2(ax, ay, bx, by));
 // posisi tergambar di antara dua tick simulasi; lompatan (masuk/keluar bangunan, unstick) tidak dihaluskan
+// pusat kamera (px dunia) supaya layar tidak menampilkan area di luar dunia; dunia lebih kecil dari layar → di tengah
+function clampCamPos(cx, cy, z, sw, sh, ww, wh) {
+  const hw = sw / 2 / z, hh = sh / 2 / z;
+  return [hw * 2 >= ww ? ww / 2 : clamp(cx, hw, ww - hw), hh * 2 >= wh ? wh / 2 : clamp(cy, hh, wh - hh)];
+}
 const interpPos = (px, py, x, y, a, maxJump2 = 2.25) => px === undefined || dist2(px, py, x, y) > maxJump2 ? [x, y] : [px + (x - px) * a, py + (y - py) * a];
 
 function mulberry32(a) {

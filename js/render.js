@@ -187,7 +187,7 @@ function drawLighting(d, vx0, vy0, vx1, vy1) {
     g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(0.5, 'rgba(0,0,0,.7)'); g.addColorStop(1, 'rgba(0,0,0,0)');
     lctx.fillStyle = g; lctx.beginPath(); lctx.arc(sx, sy, sr, 0, Math.PI * 2); lctx.fill();
   }
-  for (const p of S.projectiles) { const [sx, sy] = toS(p.x * TS, p.y * TS); lctx.fillStyle = 'rgba(0,0,0,.5)'; lctx.beginPath(); lctx.arc(sx, sy, 3, 0, 7); lctx.fill(); }
+  for (const p of S.projectiles) { const [ix, iy] = interpPos(p.px, p.py, p.x, p.y, VIEW.alpha, Infinity), [sx, sy] = toS(ix * TS, iy * TS); lctx.fillStyle = 'rgba(0,0,0,.5)'; lctx.beginPath(); lctx.arc(sx, sy, 3, 0, 7); lctx.fill(); }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(lightCv, 0, 0, cv.width, cv.height);

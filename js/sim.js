@@ -294,7 +294,7 @@ function attack(u, t) {
   const f = u.f >= 0 ? S.factions[u.f] : null;
   let dmg = U.dmg * (1 + 0.15 * (f ? f.age : 0)) * leaderAura(u) * rnd(0.85, 1.15);
   if (t.kind === 'bld') dmg *= U.bld || 0.35;
-  if (U.ranged) { S.projectiles.push({ x: u.x, y: u.y - 0.5, tgt: t, dmg, src: u, sp: 13, life: 2 }); playSfx('bow', u.x, u.y); }
+  if (U.ranged) { S.projectiles.push({ x: u.x, y: u.y - 0.5, tgt: t, dmg, src: u, sf: u.f, sp: 13, life: 2 }); playSfx('bow', u.x, u.y); }
   else { playSfx('hit', tx, ty); dealDamage(t, dmg, u); }
 }
 function nearestHostile(u, r, milFirst) {
@@ -721,7 +721,7 @@ function updateBuilding(b, dt) {
       if (best) {
         b.cd = D.shoot.cd;
         playSfx('tower', cx, cy);
-        S.projectiles.push({ x: cx, y: b.y - (b.type === 'menara' ? 1.2 : 0.3), tgt: best, dmg: D.shoot.dmg * (1 + 0.25 * f.age), src: { f: b.f, id: b.id, kind: 'bld' }, sp: 15, life: 2 });
+        S.projectiles.push({ x: cx, y: b.y - (b.type === 'menara' ? 1.2 : 0.3), tgt: best, dmg: D.shoot.dmg * (1 + 0.25 * f.age), src: { f: b.f, id: b.id, kind: 'bld' }, sf: b.f, sp: 15, life: 2 });
       }
     }
   }
@@ -746,7 +746,11 @@ function updateProjectiles(dt) {
     const [tx, ty] = t.kind === 'unit' ? [t.x, t.y - 0.4] : [t.x + t.w / 2, t.y + t.h / 2];
     const dx = tx - p.x, dy = ty - p.y, d = Math.sqrt(dx * dx + dy * dy), step = p.sp * dt;
     p.ang = Math.atan2(dy, dx);
-    if (d <= step) { dealDamage(t, p.dmg, p.src && p.src.kind === 'bld' ? { f: p.src.f, id: p.src.id, kills: 0 } : p.src); p.life = 0; }
+    if (d <= step) {
+      // penembak bisa sudah tiada (mis. setelah dimuat dari file) → kemenangan tetap untuk sukunya
+      const src = p.src && p.src.kind === 'bld' ? { f: p.src.f, id: p.src.id, kills: 0 } : p.src || (Number.isInteger(p.sf) ? { f: p.sf, id: -1, kills: 0 } : null);
+      dealDamage(t, p.dmg, src); p.life = 0;
+    }
     else { p.x += dx / d * step; p.y += dy / d * step; }
   }
   S.projectiles = S.projectiles.filter(p => p.life > 0);

@@ -3,7 +3,23 @@
 const $ = id => document.getElementById(id);
 let speed = 2, paused = false, chronDirty = true, lastUI = 0, realSpeed = 0;
 const SPEEDS = [1, 2, 4, 8, 16];
-function onChronicle() { chronDirty = true; }
+// peristiwa besar juga muncul sebagai notifikasi singkat di tengah atas
+const TOAST_RE = /PERANG|berdamai|persekutuan|memasuki Zaman|ditaklukkan|musnah dari dunia|gugur|menyelesaikan (Benteng|Monumen)|pengembara baru/;
+function onChronicle() {
+  chronDirty = true;
+  if (!S || S.trial) return;
+  const e = S.log[S.log.length - 1];
+  if (e && TOAST_RE.test(e.text)) toast(e);
+}
+function toast(e) {
+  const box = $('toasts'), el = document.createElement('div'), f = e.f >= 0 ? S.factions[e.f] : null;
+  el.className = 'toast'; el.textContent = e.text;
+  if (f) el.style.borderLeftColor = f.color;
+  if (e.x >= 0) { el.title = 'Klik untuk melihat lokasinya'; el.onclick = () => { jumpTo(e.x, e.y); el.remove(); }; }
+  box.appendChild(el);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 450); }, 5500);
+}
 
 // ---------- Teks status unit ----------
 const RES_NAME = { food: 'makanan', wood: 'kayu', stone: 'batu', gold: 'emas' };
@@ -52,7 +68,8 @@ function updateTop() {
   const h = hourOf(), hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
   const wIcon = { cerah: isNight() ? '🌙' : '☀️', hujan: '🌧️', salju: '🌨️' }[S.weather.type];
   $('tTime').textContent = `Tahun ${yearNum()} · Hari ${dayNum()} · ${SEASON_ICON[seasonIdx()]} ${SEASONS[seasonIdx()]} · ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wIcon}`;
-  $('tPop').textContent = `👥 ${S.units.filter(u => u.f >= 0).length} jiwa · 🏘️ ${S.factions.filter(f => f.alive).length} suku · ⏩ ${paused ? 'jeda' : realSpeed.toFixed(1) + '×'}`;
+  const lag = !paused && speed > 1 && realSpeed > 0 && realSpeed < speed * 0.85; // komputer tidak sanggup secepat pilihan
+  $('tPop').innerHTML = `👥 ${S.units.filter(u => u.f >= 0).length} jiwa · 🏘️ ${S.factions.filter(f => f.alive).length} suku${lag ? ` · <span class="warnsp" title="Komputer tidak sanggup secepat ${speed}×">⚠️ aktual ${realSpeed.toFixed(1)}×</span>` : ''}`;
 }
 function updateFactions() {
   const fs = S.factions.slice().sort((a, b) => (b.alive - a.alive) || ((b.pop || 0) - (a.pop || 0)));
@@ -65,8 +82,8 @@ function updateFactions() {
     return `<div class="fc${VIEW.focusF === f.id ? ' on' : ''}" onclick="focusFaction(${f.id})">
       <div class="fh"><span class="sw" style="background:${f.color}"></span><b>${f.name}</b><span class="age">${AGES[f.age].name}</span></div>
       <div class="mode">${f.mode}</div>${res}
-      <div class="st">👥 ${f.pop || 0}/${f.popCap} · ⚔️ ${m.sold.length} · 🏠 ${S.buildings.filter(b => b.f === f.id && !BT[b.type].wall).length} · 🗺️ ${f.area || 0}</div>
-      <div class="rs">🍖${fmt(f.res.food)} 🪵${fmt(f.res.wood)} 🪨${fmt(f.res.stone)} 🪙${fmt(f.res.gold)}</div>
+      <div class="st"><span title="Penduduk / kapasitas rumah">👥 ${f.pop || 0}/${f.popCap}</span> · <span title="Pasukan">⚔️ ${m.sold.length}</span> · <span title="Bangunan (tanpa tembok)">🏠 ${S.buildings.filter(b => b.f === f.id && !BT[b.type].wall).length}</span> · <span title="Luas wilayah (petak)">🗺️ ${f.area || 0}</span></div>
+      <div class="rs"><span title="Makanan">🍖${fmt(f.res.food)}</span> <span title="Kayu">🪵${fmt(f.res.wood)}</span> <span title="Batu">🪨${fmt(f.res.stone)}</span> <span title="Emas">🪙${fmt(f.res.gold)}</span></div>
       ${rel ? `<div class="rel">${rel}</div>` : ''}
       <div class="pers">${persLabel(f.pers)}</div></div>`;
   }).join('');
@@ -127,8 +144,10 @@ function toggleFollow() { VIEW.follow = !VIEW.follow; updateInspector(); }
 function setSpeed(s) { speed = s; paused = false; syncSpeed(); }
 function togglePause() { paused = !paused; syncSpeed(); }
 function syncSpeed() {
+  spMeasureT = 0; spMeasureSim = 0; realSpeed = 0; // ukur ulang kecepatan nyata setelah jeda/ganti kecepatan
   $('bPause').textContent = paused ? '▶' : '⏸';
   document.querySelectorAll('[data-sp]').forEach(b => b.classList.toggle('on', !paused && +b.dataset.sp === speed));
+  $('pausedBadge').classList.toggle('hidden', !(S && paused && !menuOpen()));
 }
 
 // ---------- Input ----------
@@ -147,12 +166,13 @@ cv.addEventListener('pointerup', e => {
 });
 cv.addEventListener('wheel', e => {
   e.preventDefault();
+  if (!S) return;
   const [bx, by] = screenToWorld(e.clientX, e.clientY);
   CAM.z = clamp(CAM.z * Math.exp(-e.deltaY * 0.0015), 0.3, 6);
   const [ax, ay] = screenToWorld(e.clientX, e.clientY);
   CAM.x += bx - ax; CAM.y += by - ay; clampCam();
 }, { passive: false });
-function clampCam() { CAM.x = clamp(CAM.x, 0, S.w * TS); CAM.y = clamp(CAM.y, 0, S.h * TS); }
+function clampCam() { if (!S) return; [CAM.x, CAM.y] = clampCamPos(CAM.x, CAM.y, CAM.z, SW, SH, S.w * TS, S.h * TS); }
 function pickAt(sx, sy) {
   const [wx, wy] = screenToWorld(sx, sy);
   let best = null, bd = (10 / Math.max(1, CAM.z * 0.6)) ** 2 + 30;
@@ -171,21 +191,29 @@ function pickAt(sx, sy) {
 const keys = {};
 window.addEventListener('keydown', e => {
   if (['INPUT', 'SELECT'].includes(e.target.tagName)) return;
-  const k = e.key.toLowerCase(); keys[k] = true;
+  const k = e.key.toLowerCase();
+  if (k === 'escape') {
+    if (!$('modal').classList.contains('hidden')) closeModal();
+    else if (menuOpen()) { if (menuView !== 'main') openMenu('main'); else closeMenu(); }
+    else if (VIEW.sel) selectObj(null);
+    else openMenu();
+    return;
+  }
+  if (k === 'm') { toggleMute(); return; }
+  if (!S || menuOpen() || !$('modal').classList.contains('hidden')) return; // kontrol game hanya saat menonton
+  keys[k] = true;
   if (k === ' ') { e.preventDefault(); togglePause(); }
   else if (k >= '1' && k <= '5') setSpeed(SPEEDS[+k - 1]);
   else if (k === 'f' && VIEW.sel && VIEW.sel.kind === 'unit') toggleFollow();
-  else if (k === 'escape') { selectObj(null); closeModal(); }
   else if (k === '+' || k === '=') CAM.z = clamp(CAM.z * 1.2, 0.3, 6);
   else if (k === '-') CAM.z = clamp(CAM.z / 1.2, 0.3, 6);
   else if (k === 't') { VIEW.showTerr = !VIEW.showTerr; syncToggles(); }
-  else if (k === 'm') toggleMute();
 });
 window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 (function () {
   let down = false;
-  const go = e => { const r = mini.getBoundingClientRect(); CAM.x = (e.clientX - r.left) / r.width * S.w * TS; CAM.y = (e.clientY - r.top) / r.height * S.h * TS; VIEW.follow = false; };
+  const go = e => { if (!S) return; const r = mini.getBoundingClientRect(); CAM.x = (e.clientX - r.left) / r.width * S.w * TS; CAM.y = (e.clientY - r.top) / r.height * S.h * TS; VIEW.follow = false; };
   mini.addEventListener('pointerdown', e => { down = true; mini.setPointerCapture(e.pointerId); go(e); });
   mini.addEventListener('pointermove', e => { if (down) go(e); });
   mini.addEventListener('pointerup', () => { down = false; });
@@ -195,41 +223,76 @@ function togglePanel(id) { $(id).classList.toggle('collapsed'); }
 
 // ---------- Modal ----------
 function showModal(html) { $('modalBody').innerHTML = '<button class="x" onclick="closeModal()">✕</button>' + html; $('modal').classList.remove('hidden'); }
-function closeModal() { $('modal').classList.add('hidden'); }
-function openNewWorld() {
-  showModal(`<h2>🌱 Ciptakan Dunia Baru</h2>
-    <div class="form">
-      <label>Jumlah suku <select id="oF">${[2, 3, 4, 5, 6, 7, 8].map(n => `<option ${n === 5 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-      <label>Ukuran dunia <select id="oS"><option value="120x84">Kecil</option><option value="160x110" selected>Sedang</option><option value="210x140">Besar</option></select></label>
-      <label>Warga awal <select id="oV">${[6, 8, 10, 12].map(n => `<option ${n === 8 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-      <label>Seed (angka acak) <input id="oSeed" value="${Math.floor(Math.random() * 1e6)}"></label>
-    </div>
-    <p class="muted small">⚠️ Dunia yang sedang berjalan akan hilang kalau belum diunduh (💾 Dunia).</p>
-    <button class="btn" onclick="startFromModal()">🌍 Ciptakan & Tonton</button>`);
+function closeModal() { $('modal').classList.add('hidden'); pendingSave = null; }
+// ---------- Menu utama / menu jeda ----------
+let menuView = null, menuWasPaused = false;
+const menuOpen = () => !$('menu').classList.contains('hidden');
+function openMenu(view = 'main') {
+  if (!menuOpen()) { menuWasPaused = paused; if (S) paused = true; }
+  menuView = view;
+  renderMenu();
+  $('menu').classList.remove('hidden');
+  $('menu').classList.toggle('fresh', !S); // tanpa dunia: latar penuh; dengan dunia: dunia terlihat samar di belakang
+  syncSpeed();
 }
-function startFromModal() {
+function closeMenu(resume) {
+  if (!S) return; // belum ada dunia → menu utama tetap
+  $('menu').classList.add('hidden'); menuView = null;
+  paused = resume ? false : menuWasPaused;
+  syncSpeed();
+}
+const mbtn = (ic, label, sub, on, primary) => `<button class="mbtn${primary ? ' primary' : ''}" onclick="${on}"><span class="ic">${ic}</span><span>${label}<small>${sub}</small></span></button>`;
+function renderMenu() {
+  const el = $('menuBody'), back = '<button class="mback" onclick="openMenu(\'main\')">← Kembali</button>';
+  el.classList.toggle('wide', menuView === 'help');
+  if (menuView === 'new') {
+    el.innerHTML = `${back}<h2 style="margin:0 0 6px">🌱 Dunia Baru</h2><p class="muted" style="margin:0">Atur dunianya, lalu tonton sejarahnya berjalan sendiri.</p>
+      <div class="form">
+        <label>Jumlah suku <select id="oF">${[2, 3, 4, 5, 6, 7, 8].map(n => `<option ${n === 5 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>Ukuran dunia <select id="oS"><option value="120x84">Kecil</option><option value="160x110" selected>Sedang</option><option value="210x140">Besar</option></select></label>
+        <label>Warga awal <select id="oV">${[6, 8, 10, 12].map(n => `<option ${n === 8 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>Seed <input id="oSeed" inputmode="numeric" value="${Math.floor(Math.random() * 1e6)}" style="width:120px"></label>
+      </div>
+      ${S ? '<p class="muted small">⚠️ Dunia yang sedang berjalan akan diganti. Simpan ke file dulu kalau ingin melanjutkannya nanti.</p>' : ''}
+      <button class="btn" onclick="startFromMenu()">🌍 Ciptakan & Tonton</button>`;
+    return;
+  }
+  if (menuView === 'help') {
+    el.innerHTML = `${back}<h2 style="margin:0 0 8px">❔ Cara Menonton</h2>
+      <p>Kamu adalah <b>pengamat</b>. Setiap suku dikendalikan oleh AI: mereka mengumpulkan makanan, kayu, batu & emas, membangun desa, memasuki zaman baru, berdiplomasi, bersekutu, dan berperang memperebutkan wilayah.</p>
+      <ul class="help">
+        <li>🧠 <b>Otak suku</b> menilai kebutuhan (pangan, rumah, pertahanan, militer) sesuai kepribadiannya (agresif, defensif, ekspansif, pekerja keras).</li>
+        <li>🧍 <b>Setiap warga</b> punya nama, rasa lapar, jadwal tidur, pekerjaan, dan akan mengungsi bila diserang.</li>
+        <li>🌸☀️🍂❄️ <b>Musim</b>: ladang berhenti di musim dingin — suku yang tidak menimbun makanan akan kelaparan.</li>
+        <li>⚔️ <b>Perang</b>: pasukan berkumpul, berbaris, menjebol tembok, dan mundur bila kalah. Suku yang kehilangan segalanya ditaklukkan.</li>
+        <li>🏕️ Kadang <b>suku pengembara baru</b> datang mengisi tanah kosong.</li>
+        <li>🔊 <b>Suara</b> mengikuti apa yang terlihat di layar — makin dekat zoom, makin jelas.</li>
+      </ul>
+      <h3>Kontrol</h3>
+      <ul class="help"><li>Seret = geser peta · Scroll = zoom · Klik karakter/bangunan = lihat detail</li>
+      <li><b>Esc</b> menu · <b>Spasi</b> jeda · <b>1–5</b> kecepatan · <b>F</b> ikuti karakter · <b>T</b> wilayah · <b>M</b> suara · <b>WASD</b> geser</li>
+      <li>Klik kartu suku untuk melompat ke desanya; klik kronik atau notifikasi untuk melihat lokasi kejadian.</li>
+      <li>Dunia hanya tersimpan lewat <b>Simpan ke File</b> di menu ini.</li></ul>`;
+    return;
+  }
+  const alive = S ? S.factions.filter(f => f.alive).length : 0;
+  el.innerHTML = `<h1 class="mtitle">🌍 Dunia Suku</h1><p class="msub">Simulasi peradaban yang hidup sendiri — kamu menontonnya.</p>
+    ${S ? `<div class="mstate">Dunia berjalan · Tahun ${yearNum()} · Hari ${dayNum()} · ${alive} suku · ${S.units.filter(u => u.f >= 0).length} jiwa</div>` : ''}
+    <div class="mlist">
+      ${S ? mbtn('▶', 'Lanjutkan', 'Kembali ke dunia yang sedang berjalan', 'closeMenu()', true) : ''}
+      ${mbtn('🌱', 'Dunia Baru', 'Ciptakan dunia dengan pengaturanmu', "openMenu('new')", !S)}
+      ${mbtn('📂', 'Muat dari File', 'Lanjutkan dunia yang pernah kamu simpan', "$('fileIn').click()")}
+      ${S ? mbtn('💾', 'Simpan ke File', 'Unduh dunia ini sebagai file .json', 'downloadWorld()') : ''}
+      ${mbtn('❔', 'Cara Menonton', 'Apa yang terjadi & kontrolnya', "openMenu('help')")}
+    </div>
+    <div class="mfoot">Dunia hanya tersimpan lewat file${S ? ' · Esc untuk kembali' : ''}</div>`;
+}
+function startFromMenu() {
   const [w, h] = $('oS').value.split('x').map(Number);
   startWorld({ factions: +$('oF').value, w, h, villagers: +$('oV').value, seed: (+$('oSeed').value || Math.floor(Math.random() * 1e6)) });
-  closeModal();
+  closeMenu(true);
 }
-function openHelp() {
-  showModal(`<h2>🌍 Dunia Suku — Simulasi Peradaban</h2>
-    <p>Kamu adalah <b>pengamat</b>. Setiap suku dikendalikan oleh AI: mereka mengumpulkan makanan, kayu, batu & emas, membangun rumah, ladang, gudang, barak, menara, tembok dan benteng, memasuki zaman baru, berdiplomasi, bersekutu, dan berperang memperebutkan wilayah.</p>
-    <ul class="help">
-      <li>🧠 <b>Otak suku</b> menilai kebutuhan (pangan, rumah, pertahanan, militer) dan kepribadiannya (agresif, defensif, ekspansif, pekerja keras).</li>
-      <li>🧍 <b>Setiap warga</b> punya nama, rasa lapar, jadwal tidur, pekerjaan, dan akan mengungsi bila diserang.</li>
-      <li>🌸☀️🍂❄️ <b>Musim</b>: ladang berhenti di musim dingin — suku yang tidak menimbun makanan akan kelaparan.</li>
-      <li>⚔️ <b>Perang</b>: pasukan berkumpul, berbaris, menjebol tembok, dan mundur bila kalah. Suku yang kehilangan segalanya akan ditaklukkan.</li>
-      <li>🏕️ Kadang <b>suku pengembara baru</b> datang mengisi tanah kosong.</li>
-      <li>🔊 <b>Suara</b>: dengar pertempuran & pekerjaan yang sedang terlihat di layar (makin dekat zoom makin jelas), peristiwa besar, serta suasana alam.</li>
-    </ul>
-    <h3>Kontrol</h3>
-    <ul class="help"><li>Seret = geser peta · Scroll = zoom · Klik karakter/bangunan = lihat detail</li>
-    <li><b>Spasi</b> jeda · <b>1–5</b> kecepatan · <b>F</b> ikuti karakter · <b>T</b> tampilkan wilayah · <b>M</b> suara · <b>WASD</b> geser</li>
-    <li>Klik kartu suku untuk melompat ke desanya, klik kronik untuk melihat lokasi kejadian.</li>
-    <li><b>💾 Dunia</b> = unduh dunia sebagai file, atau buka file untuk melanjutkannya nanti.</li></ul>
-    <button class="btn" onclick="closeModal()">▶ Mulai Menonton</button> <button class="btn alt" onclick="openNewWorld()">🌱 Atur Dunia Baru</button>`);
-}
+const openHelp = () => openMenu('help');
 function openStats() {
   const fs = S.factions;
   showModal(`<h2>📈 Statistik Dunia</h2><canvas id="chart" width="900" height="320"></canvas>
@@ -278,20 +341,14 @@ function afterWorldReady(cam) {
 // ---------- Simpan / buka file dunia ----------
 const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let pendingSave = null;
-function openSaveMenu() {
-  showModal(`<h2>💾 File Dunia</h2>
-    <p>Dunia hanya tersimpan kalau kamu mengunduhnya sebagai file. Buka file itu kapan saja — di komputer ini atau komputer lain — untuk melanjutkan.</p>
-    <button class="btn" onclick="downloadWorld()">⬇️ Unduh file</button>
-    <button class="btn alt" onclick="$('fileIn').click()">⬆️ Buka file</button>`);
-}
 function downloadWorld() {
   const text = serializeWorld({ cam: { x: CAM.x, y: CAM.y, z: CAM.z }, speed });
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const blob = new Blob([text], { type: 'application/json' }), url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = `dunia-suku-tahun${yearNum()}-hari${dayNum()}.json`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showModal(`<h2>💾 File Dunia</h2><p>✅ Dunia diunduh sebagai <b>${a.download}</b> (${(text.length / 1048576).toFixed(1)} MB).</p><button class="btn" onclick="closeModal()">OK</button>`);
+  showModal(`<h2>💾 File Dunia</h2><p>✅ Dunia diunduh sebagai <b>${a.download}</b> (${(blob.size / 1048576).toFixed(1)} MB).</p><button class="btn" onclick="closeModal()">OK</button>`);
 }
 function loadSaveText(text) {
   try { pendingSave = parseSave(text); }
@@ -299,7 +356,7 @@ function loadSaveText(text) {
   const m = pendingSave.meta;
   showModal(`<h2>💾 Muat Dunia?</h2>
     <p>Tahun ${m.year} · Hari ${m.day} · ${m.factions} suku · ${m.pop} jiwa</p>
-    <p class="muted small">Dunia yang sedang berjalan akan diganti. Unduh dulu kalau ingin menyimpannya.</p>
+    ${S ? '<p class="muted small">Dunia yang sedang berjalan akan diganti. Simpan dulu ke file kalau ingin menyimpannya.</p>' : ''}
     <button class="btn" onclick="confirmLoadSave()">📂 Muat</button> <button class="btn alt" onclick="pendingSave=null;closeModal()">Batal</button>`);
 }
 function confirmLoadSave() {
@@ -311,9 +368,9 @@ function confirmLoadSave() {
     try { afterWorldReady(extra.cam); }
     catch (e) { S = oldS; _secAcc = oldSec; afterWorldReady(oldCam); throw e; } // kembalikan dunia lama seutuhnya
     if (SPEEDS.includes(extra.speed)) speed = extra.speed;
-    syncSpeed();
     chron('💾 Dunia dimuat dari file.');
     closeModal();
+    if (menuOpen()) closeMenu(true); else { paused = false; syncSpeed(); }
   } catch (e) {
     pendingSave = null;
     showModal(`<h2>💾 File Dunia</h2><p>❌ ${escHtml(e.message)}</p><p class="muted small">Dunia yang sedang berjalan tidak berubah.</p><button class="btn" onclick="closeModal()">OK</button>`);
@@ -323,9 +380,11 @@ $('fileIn').addEventListener('change', e => {
   const file = e.target.files && e.target.files[0];
   e.target.value = ''; // supaya file yang sama bisa dipilih lagi
   if (!file) return;
+  const problem = saveFileProblem(file.size);
+  if (problem) { showModal(`<h2>💾 File Dunia</h2><p>❌ ${escHtml(problem)}</p><button class="btn" onclick="closeModal()">OK</button>`); return; }
   const rd = new FileReader();
   rd.onload = () => loadSaveText(String(rd.result));
-  rd.onerror = () => loadSaveText('');
+  rd.onerror = () => showModal(`<h2>💾 File Dunia</h2><p>❌ File tidak bisa dibaca.</p><button class="btn" onclick="closeModal()">OK</button>`);
   rd.readAsText(file);
 });
 
@@ -341,12 +400,12 @@ function frame(now) {
       try { while (simAcc >= 0.1 && performance.now() - t0 < 14) { simTick(0.1); simAcc -= 0.1; n++; spMeasureSim += 0.1; } }
       catch (e) { // jangan biarkan loop mati: jeda & beri tahu
         console.error(e); paused = true; simAcc = 0; syncSpeed();
-        showModal(`<h2>⚠️ Simulasi berhenti</h2><p>Terjadi kesalahan: ${escHtml(e.message)}</p><p class="muted small">Dunia dijeda. Kamu bisa mengunduhnya (💾 Dunia) atau membuat dunia baru.</p><button class="btn" onclick="closeModal()">OK</button>`);
+        showModal(`<h2>⚠️ Simulasi berhenti</h2><p>Terjadi kesalahan: ${escHtml(e.message)}</p><p class="muted small">Dunia dijeda. Buka ☰ Menu untuk menyimpannya ke file atau membuat dunia baru.</p><button class="btn" onclick="closeModal()">OK</button>`);
       }
       if (simAcc > 1) simAcc = 1;
     }
     VIEW.alpha = clamp(simAcc / 0.1, 0, 1);
-    spMeasureT += rdt;
+    if (!paused) spMeasureT += rdt;
     if (spMeasureT >= 1) { realSpeed = spMeasureSim / spMeasureT; spMeasureT = 0; spMeasureSim = 0; }
     const sp = 600 * rdt / CAM.z;
     if (keys['w'] || keys['arrowup']) { CAM.y -= sp; VIEW.follow = false; }
@@ -370,6 +429,5 @@ function frame(now) {
 window.addEventListener('resize', () => { resizeView(); if (S) setupMini(); });
 resizeView();
 syncSpeed(); syncToggles();
-startWorld({ factions: 5, w: 160, h: 110, villagers: 8, seed: Math.floor(Math.random() * 1e6) });
-openHelp();
+openMenu('main');
 requestAnimationFrame(frame);
