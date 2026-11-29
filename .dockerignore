@@ -1,0 +1,11 @@
+.git
+.gitignore
+.DS_Store
+.superpowers
+node_modules
+data
+tests
+docs
+*.md
+Dockerfile
+.dockerignore

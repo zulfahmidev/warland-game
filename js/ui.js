@@ -277,7 +277,9 @@ function closeMenu(resume) {
 const mbtn = (ic, label, sub, on, primary) => `<button class="mbtn${primary ? ' primary' : ''}" onclick="${on}"><span class="ic">${ic}</span><span>${label}<small>${sub}</small></span></button>`;
 function renderMenu() {
   const el = $('menuBody'), back = '<button class="mback" onclick="openMenu(\'main\')">← Kembali</button>';
-  el.classList.toggle('wide', menuView === 'help');
+  el.classList.toggle('wide', menuView === 'help' || menuView === 'cloud');
+  if (menuView === 'akun') { el.innerHTML = cloudAuthView(back); return; }
+  if (menuView === 'cloud') { el.innerHTML = cloudListView(back); return; }
   if (menuView === 'new') {
     el.innerHTML = `${back}<h2 style="margin:0 0 6px">🌱 Dunia Baru</h2><p class="muted" style="margin:0">Atur dunianya, lalu tonton sejarahnya berjalan sendiri.</p>
       <div class="form">
@@ -287,7 +289,7 @@ function renderMenu() {
         <label>Warga awal <select id="oV">${[6, 8, 10, 12].map(n => `<option ${n === 8 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label>Seed <input id="oSeed" inputmode="numeric" value="${Math.floor(Math.random() * 1e6)}"></label>
       </div>
-      ${S ? '<p class="muted small">⚠️ Dunia yang sedang berjalan akan diganti. Simpan ke file dulu kalau ingin melanjutkannya nanti.</p>' : ''}
+      ${S ? `<p class="muted small">⚠️ Dunia yang sedang berjalan akan diganti. Simpan dulu (ke file${CLOUD.user ? ' atau akun' : ''}) kalau ingin melanjutkannya nanti.</p>` : ''}
       <button class="btn" onclick="startFromMenu()">🌍 Ciptakan & Tonton</button>`;
     return;
   }
@@ -307,7 +309,7 @@ function renderMenu() {
       <li><b>Esc</b> menu · <b>Spasi</b> jeda · <b>1–5</b> kecepatan · <b>F</b> ikuti karakter · <b>T</b> wilayah · <b>M</b> suara · <b>WASD</b> geser</li>
       <li>🎬 <b>C</b> mode sinema — kamera bergerak sendiri ke kejadian menarik, layar penuh tanpa panel, kronik tampil seperti teks film · <b>H</b> sembunyikan panel</li>
       <li>Klik kartu suku untuk melompat ke desanya; klik kronik atau notifikasi untuk melihat lokasi kejadian.</li>
-      <li>Dunia hanya tersimpan lewat <b>Simpan ke File</b> di menu ini.</li></ul>`;
+      <li>Dunia tersimpan hanya saat kamu menekan <b>Simpan ke File</b>${CLOUD.avail ? ' atau <b>Simpan ke Akun</b>' : ''} di menu ini — tidak ada simpan otomatis.</li></ul>`;
     return;
   }
   const alive = S ? S.factions.filter(f => f.alive).length : 0;
@@ -316,11 +318,12 @@ function renderMenu() {
     <div class="mlist">
       ${S ? mbtn('▶', 'Lanjutkan', 'Kembali ke dunia yang sedang berjalan', 'closeMenu()', true) : ''}
       ${mbtn('🌱', 'Dunia Baru', 'Ciptakan dunia dengan pengaturanmu', "openMenu('new')", !S)}
+      ${cloudMenuButtons()}
       ${mbtn('📂', 'Muat dari File', 'Lanjutkan dunia yang pernah kamu simpan', "$('fileIn').click()")}
       ${S ? mbtn('💾', 'Simpan ke File', 'Unduh dunia ini sebagai file .json', 'downloadWorld()') : ''}
       ${mbtn('❔', 'Cara Menonton', 'Apa yang terjadi & kontrolnya', "openMenu('help')")}
     </div>
-    <div class="mfoot">Dunia hanya tersimpan lewat file${S && !TOUCH ? ' · Esc untuk kembali' : ''}</div>`;
+    <div class="mfoot">${cloudFoot()}${S && !TOUCH ? ' · Esc untuk kembali' : ''}</div>`;
 }
 function startFromMenu() {
   const [w, h] = $('oS').value.split('x').map(Number);
@@ -354,7 +357,7 @@ function openStats() {
 
 // ---------- Mulai dunia ----------
 function startWorld(opts) {
-  selectObj(null);
+  selectObj(null); cloudForget();
   createWorld(opts);
   afterWorldReady();
 }
@@ -446,14 +449,16 @@ function downloadWorld() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   showModal(`<h2>💾 File Dunia</h2><p>✅ Dunia diunduh sebagai <b>${a.download}</b> (${(blob.size / 1048576).toFixed(1)} MB).</p><button class="btn" onclick="closeModal()">OK</button>`);
 }
-function loadSaveText(text) {
-  try { pendingSave = parseSave(text); }
+// src: { cloud: id, name } bila dari akun; kosong bila dari file
+function loadSaveText(text, src) {
+  try { pendingSave = parseSave(text); pendingSave.src = src || null; }
   catch (e) { pendingSave = null; showModal(`<h2>💾 File Dunia</h2><p>❌ ${escHtml(e.message)}</p><p class="muted small">Dunia yang sedang berjalan tidak berubah.</p><button class="btn" onclick="closeModal()">OK</button>`); return; }
   const m = pendingSave.meta;
   showModal(`<h2>💾 Muat Dunia?</h2>
     <p>Tahun ${m.year} · Hari ${m.day} · ${m.factions} suku · ${m.pop} jiwa</p>
     ${pendingSave.notes.length ? '<p class="small">🔄 File dari versi game sebelumnya — akan diperbarui otomatis saat dimuat.</p>' : ''}
-    ${S ? '<p class="muted small">Dunia yang sedang berjalan akan diganti. Simpan dulu ke file kalau ingin menyimpannya.</p>' : ''}
+    ${src && src.name ? `<p class="small">☁️ ${escHtml(src.name)}</p>` : ''}
+    ${S ? '<p class="muted small">Dunia yang sedang berjalan akan diganti. Simpan dulu kalau ingin menyimpannya.</p>' : ''}
     <button class="btn" onclick="confirmLoadSave()">📂 Muat</button> <button class="btn alt" onclick="pendingSave=null;closeModal()">Batal</button>`);
 }
 function confirmLoadSave() {
@@ -465,7 +470,8 @@ function confirmLoadSave() {
     try { afterWorldReady(extra.cam); }
     catch (e) { S = oldS; _secAcc = oldSec; afterWorldReady(oldCam); throw e; } // kembalikan dunia lama seutuhnya
     if (SPEEDS.includes(extra.speed)) speed = extra.speed;
-    chron('💾 Dunia dimuat dari file.');
+    cloudLoaded(p.src);
+    chron(p.src ? '☁️ Dunia dimuat dari akun.' : '💾 Dunia dimuat dari file.');
     closeModal();
     if (menuOpen()) closeMenu(true); else { paused = false; syncSpeed(); }
     const notes = p.notes || [];
@@ -531,4 +537,5 @@ window.addEventListener('resize', () => { resizeView(); syncTopH(); if (S) { set
 resizeView();
 syncSpeed(); syncToggles(); syncTopH();
 openMenu('main');
+cloudInit();
 requestAnimationFrame(frame);

@@ -1,0 +1,11 @@
+{
+  "name": "dunia-suku",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Simulasi peradaban AI yang ditonton — server akun & simpanan dunia",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/server.js",
+    "test": "for t in tests/*.test.js; do node $t || exit 1; done"
+  }
+}
