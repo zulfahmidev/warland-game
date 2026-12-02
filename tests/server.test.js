@@ -53,6 +53,7 @@ const SAVE = (year, day, extra = '') => JSON.stringify({ game: 'dunia-suku', v: 
     assert(/no-cache/.test(r.headers.get('cache-control')));
     assert.strictEqual(r.headers.get('x-content-type-options'), 'nosniff');
     assert(/frame-ancestors 'none'/.test(r.headers.get('content-security-policy')));
+    assert(!/data-website-id/.test(r.text) && /script-src 'self' 'unsafe-inline';/.test(r.headers.get('content-security-policy')), 'tanpa konfigurasi: tidak ada Umami');
     r = await anon.req('GET', '/js/sim.js');
     assert.strictEqual(r.status, 200); assert(/javascript/.test(r.headers.get('content-type')));
     const etag = r.headers.get('etag'); assert(etag);
@@ -170,6 +171,32 @@ const SAVE = (year, day, extra = '') => JSON.stringify({ game: 'dunia-suku', v: 
     assert.strictEqual((await F.req('POST', '/api/login', { body: { name: 'proxy', password: 'rahasia123' } })).status, 200, 'akun bertahan setelah restart');
   } finally { await again.stop(); }
 
-  for (const s of [srv, srv2, keep, again]) fs.rmSync(s.dir, { recursive: true, force: true });
+  // ---- Umami: tag skrip disisipkan & origin diizinkan di CSP; tanpa konfigurasi atau nilai rusak → tidak ada ----
+  const ID = '0f2b6c1e-1234-4abc-9def-0123456789ab';
+  const um = await startServer({ UMAMI_SCRIPT_URL: 'https://stat.contoh.id/script.js', UMAMI_WEBSITE_ID: ID });
+  try {
+    const r = await client(um.base).req('GET', '/');
+    assert(r.text.includes(`<script defer src="https://stat.contoh.id/script.js" data-website-id="${ID}"></script>\n</head>`), 'tag Umami di <head>');
+    const csp = r.headers.get('content-security-policy');
+    assert(/script-src 'self' 'unsafe-inline' https:\/\/stat\.contoh\.id;/.test(csp) && /connect-src 'self' https:\/\/stat\.contoh\.id;/.test(csp), csp);
+    assert.strictEqual(+r.headers.get('content-length'), Buffer.byteLength(r.text));
+    const etag = r.headers.get('etag');
+    assert.strictEqual((await client(um.base).req('GET', '/', { headers: { 'If-None-Match': etag } })).status, 304);
+    assert(!(await client(um.base).req('GET', '/js/ui.js')).text.includes('stat.contoh.id'), 'hanya index.html yang disisipi');
+  } finally { await um.stop(); }
+  const um2 = await startServer({ UMAMI_SCRIPT_URL: 'https://stat.contoh.id/script.js', UMAMI_WEBSITE_ID: ID, UMAMI_HOST_URL: 'https://kirim.contoh.id/' });
+  try {
+    const r = await client(um2.base).req('GET', '/');
+    assert(r.text.includes('data-host-url="https://kirim.contoh.id"'), 'data-host-url');
+    assert(/connect-src 'self' https:\/\/stat\.contoh\.id https:\/\/kirim\.contoh\.id;/.test(r.headers.get('content-security-policy')));
+  } finally { await um2.stop(); }
+  const um3 = await startServer({ UMAMI_SCRIPT_URL: 'javascript:alert(1)', UMAMI_WEBSITE_ID: ID });
+  try {
+    const r = await client(um3.base).req('GET', '/');
+    assert(!/data-website-id/.test(r.text) && !/javascript:/.test(r.headers.get('content-security-policy')), 'URL rusak → Umami mati');
+    assert(/Umami/.test(um3.err()), 'peringatan di log');
+  } finally { await um3.stop(); }
+
+  for (const s of [srv, srv2, keep, again, um, um2, um3]) fs.rmSync(s.dir, { recursive: true, force: true });
   console.log('server OK');
 })().catch(e => { console.error(e); process.exit(1); });

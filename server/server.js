@@ -2,7 +2,7 @@
 // Server Dunia Suku: menyajikan game (index.html + js/) dan API akun & simpanan dunia.
 // Simulasi & rendering tetap 100% di browser; server hanya menyimpan teks simpanan per akun.
 // Tanpa dependensi: node:http, node:sqlite, node:crypto, node:zlib (Node ≥ 22.13).
-const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib');
+const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib'), crypto = require('crypto');
 const { openStore } = require('./store');
 
 const ROOT = path.join(__dirname, '..');
@@ -30,7 +30,26 @@ function staticMap() {
   return m;
 }
 const STATIC = staticMap();
-const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+// ---------- Umami (analitik, opsional) ----------
+// Aktif hanya bila UMAMI_SCRIPT_URL & UMAMI_WEBSITE_ID diisi. Tag skrip disisipkan ke index.html saat disajikan,
+// dan origin Umami diizinkan di CSP (script-src untuk skrip, connect-src untuk kiriman /api/send).
+const escAttr = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function umamiConfig() {
+  const src = env('UMAMI_SCRIPT_URL', ''), id = env('UMAMI_WEBSITE_ID', ''), host = env('UMAMI_HOST_URL', '');
+  if (!src && !id) return null;
+  const url = s => { try { const u = new URL(s); return /^https?:$/.test(u.protocol) ? u : null; } catch (e) { return null; } };
+  const su = url(src), hu = host ? url(host) : null;
+  if (!su || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || (host && !hu)) {
+    console.error('Umami: UMAMI_SCRIPT_URL / UMAMI_WEBSITE_ID / UMAMI_HOST_URL tidak valid, analitik dimatikan.');
+    return null;
+  }
+  const hostUrl = hu ? hu.href.replace(/\/+$/, '') : null;
+  const tag = `<script defer src="${escAttr(su.href)}" data-website-id="${escAttr(id)}"${hostUrl ? ` data-host-url="${escAttr(hostUrl)}"` : ''}></script>`;
+  return { tag, origins: [...new Set([su.origin, (hu || su).origin])].join(' '), sig: crypto.createHash('sha1').update(tag).digest('hex').slice(0, 8) };
+}
+const UMAMI = umamiConfig();
+const CSP = `default-src 'self'; script-src 'self' 'unsafe-inline'${UMAMI ? ' ' + UMAMI.origins : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'${UMAMI ? ' ' + UMAMI.origins : ''}; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 function baseHeaders(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -44,12 +63,14 @@ function serveStatic(req, res, pathname) {
   if (!rel) return sendJson(res, 404, { error: 'Tidak ditemukan.' });
   let st;
   try { st = fs.statSync(path.join(ROOT, rel)); } catch (e) { return sendJson(res, 404, { error: 'Tidak ditemukan.' }); }
-  const etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+  const withUmami = UMAMI && rel === 'index.html';
+  const etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}${withUmami ? '-' + UMAMI.sig : ''}"`;
   res.setHeader('ETag', etag);
   res.setHeader('Cache-Control', 'no-cache'); // selalu dicek ulang → tidak ada skrip basi setelah pembaruan
   res.setHeader('Content-Type', MIME[path.extname(rel)]);
   if (req.headers['if-none-match'] === etag) { res.statusCode = 304; return res.end(); }
-  const body = fs.readFileSync(path.join(ROOT, rel));
+  let body = fs.readFileSync(path.join(ROOT, rel));
+  if (withUmami) body = Buffer.from(body.toString('utf8').replace('</head>', UMAMI.tag + '\n</head>'), 'utf8');
   res.setHeader('Content-Length', body.length);
   res.end(req.method === 'HEAD' ? undefined : body);
 }

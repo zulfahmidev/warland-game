@@ -41,10 +41,15 @@ Compose membangun image dari `Dockerfile` yang sama.
 | `SESSION_DAYS` | `30` | Lama sesi masuk bertahan |
 | `TRUST_PROXY` | `1` (di Docker) | Percayai header `X-Forwarded-*` dari Traefik |
 | `COOKIE_SECURE` | `auto` | `auto` = cookie `Secure` bila diakses lewat HTTPS |
+| `UMAMI_SCRIPT_URL` | kosong | URL skrip Umami, misalnya `https://umami.domain-anda/script.js` |
+| `UMAMI_WEBSITE_ID` | kosong | Website ID dari Umami (format UUID) |
+| `UMAMI_HOST_URL` | kosong | Opsional: alamat tujuan kiriman data bila berbeda dari alamat skrip |
 
 `TRUST_PROXY` dan `COOKIE_SECURE` sudah diatur di Dockerfile dan tidak perlu diubah.
 
 Saran: setelah akun Anda (dan teman) dibuat, set `ALLOW_SIGNUP=0` lalu redeploy. Dengan begitu orang asing tidak bisa mendaftar.
+
+**Analitik Umami (opsional).** Di Umami, buka **Settings → Websites → Add website**, isi domain game, lalu salin **Website ID**. Di tab **Environment** Dokploy, isi `UMAMI_SCRIPT_URL` dan `UMAMI_WEBSITE_ID`, lalu **Deploy** ulang. Server menyisipkan tag skrip Umami ke `index.html` dan menambahkan origin Umami ke CSP (`script-src` dan `connect-src`). Bila salah satu nilai tidak valid, analitik dimatikan dan log server mencatat peringatan. Tanpa variabel ini, atau saat `index.html` dibuka langsung, tidak ada analitik.
 
 **5. Deploy.** Tekan **Deploy**. Status sehat bisa dicek di `https://domain-anda/api/health`, yang harus menjawab `{"ok":true}`. Dockerfile juga punya `HEALTHCHECK`.
 

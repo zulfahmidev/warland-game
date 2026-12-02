@@ -11,6 +11,9 @@ services:
       MAX_SLOTS: ${MAX_SLOTS:-10}
       MAX_SAVE_MB: ${MAX_SAVE_MB:-20}
       SESSION_DAYS: ${SESSION_DAYS:-30}
+      UMAMI_SCRIPT_URL: ${UMAMI_SCRIPT_URL:-}   # analitik Umami (opsional), mis. https://umami.domain-anda/script.js
+      UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
+      UMAMI_HOST_URL: ${UMAMI_HOST_URL:-}
     volumes:
       - dunia-data:/data   # akun & dunia tersimpan (SQLite) — bertahan saat redeploy
     expose:
